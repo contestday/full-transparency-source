@@ -21,6 +21,7 @@ import {
   planListOrder,
   PLAN_WINDOW_DAYS,
   isPublished,
+  plansByStatusSection,
   type PlanRow,
   type PlanStatus,
   type PublicationMode,
@@ -118,7 +119,11 @@ function fromRow(p: PlanWithLocations): Draft {
 
 function toPayload(d: Draft) {
   const startsAt = toIso(d.start_date, d.all_day ? "00:00" : d.start_time);
-  const endsAt = d.end_date ? toIso(d.end_date, d.all_day ? "23:59" : d.end_time || "23:59") : !d.all_day && d.end_time ? toIso(d.start_date, d.end_time) : null;
+  const endsAt = d.end_date
+    ? toIso(d.end_date, d.all_day ? "23:59" : d.end_time || "23:59")
+    : !d.all_day && d.end_time
+      ? toIso(d.start_date, d.end_time)
+      : null;
   return {
     title: d.title,
     category: d.category,
@@ -170,7 +175,8 @@ export function PlansEditor({
 
   const venueMatches = useMemo(() => {
     const q = venueQuery.trim().toLowerCase();
-    return q ? venues.filter((v) => v.name.toLowerCase().includes(q)).slice(0, 30) : venues.slice(0, 30);
+    // Every saved venue (A to Z); the filter only narrows the list.
+    return q ? venues.filter((v) => v.name.toLowerCase().includes(q)) : venues;
   }, [venueQuery, venues]);
 
   function update<K extends keyof Draft>(k: K, v: Draft[K]) {
@@ -292,8 +298,7 @@ export function PlansEditor({
   if (draft) {
     const sensitive = SENSITIVE_CATEGORIES.has(draft.category);
     const selectedVenue = venues.find((v) => v.id === draft.venue_id);
-    const privateExactNeedsConfirm =
-      Boolean(selectedVenue) && venuePrecisionError(draft.publication_mode, selectedVenue ?? null, false, false) !== null;
+    const privateExactNeedsConfirm = Boolean(selectedVenue) && venuePrecisionError(draft.publication_mode, selectedVenue ?? null, false, false) !== null;
     return (
       <form onSubmit={onSubmit} className="mx-auto max-w-xl space-y-4">
         <div className="flex items-center justify-between">
@@ -330,7 +335,11 @@ export function PlansEditor({
                     value={vid}
                     onChange={(e) => {
                       if (isMain) update("venue_id", e.target.value);
-                      else update("extra_venue_ids", draft.extra_venue_ids.map((x, k) => (k === idx - 1 ? e.target.value : x)));
+                      else
+                        update(
+                          "extra_venue_ids",
+                          draft.extra_venue_ids.map((x, k) => (k === idx - 1 ? e.target.value : x)),
+                        );
                     }}
                   >
                     <option value="">{isMain ? "No location" : "Choose…"}</option>
@@ -342,7 +351,17 @@ export function PlansEditor({
                     ))}
                   </Select>
                   {!isMain && (
-                    <Button type="button" size="sm" variant="ghost" onClick={() => update("extra_venue_ids", draft.extra_venue_ids.filter((_, k) => k !== idx - 1))}>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() =>
+                        update(
+                          "extra_venue_ids",
+                          draft.extra_venue_ids.filter((_, k) => k !== idx - 1),
+                        )
+                      }
+                    >
                       Remove
                     </Button>
                   )}
@@ -351,7 +370,13 @@ export function PlansEditor({
             })}
             {selectedVenue && (
               <p className="text-xs text-muted">
-                Main: {selectedVenue.name} ({selectedVenue.is_hidden ? "private location: others see only \"Private location\"" : selectedVenue.is_public ? "public venue, shown in full" : "private address, area only"})
+                Main: {selectedVenue.name} (
+                {selectedVenue.is_hidden
+                  ? 'private location: others see only "Private location"'
+                  : selectedVenue.is_public
+                    ? "public venue, shown in full"
+                    : "private address, area only"}
+                )
               </p>
             )}
             <div className="flex flex-wrap gap-2">
@@ -513,90 +538,102 @@ export function PlansEditor({
           </ul>
         </Card>
       )}
-      {filter !== "all" && (
-        <p className="text-sm font-semibold">{filter === "upcoming" ? `Next ${days} days` : `Last ${days} days`}</p>
-      )}
+      {filter !== "all" && <p className="text-sm font-semibold">{filter === "upcoming" ? `Next ${days} days` : `Last ${days} days`}</p>}
       {!shown.length && (
         <p className="text-sm text-muted">
           {filter === "all" ? "No plans." : `No plans in ${filter === "upcoming" ? "the next" : "the last"} ${days} days.`}
           {beyond.length > 0 && filter === "upcoming" ? ` Next one: ${fmtDate(beyond[0].starts_at)}.` : ""}
         </p>
       )}
-      <ul className="space-y-2">
-        {shown.map((p) => {
-          const published = isPublished(p.status, p.publication_mode);
-          const matched = visitsByPlan[p.id];
-          return (
-            <li key={p.id}>
-              <Card className="space-y-2 p-3">
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <button type="button" className="text-left" onClick={() => setDraft(fromRow(p))}>
-                    <span className="block font-semibold text-accent underline-offset-2 hover:underline">{p.title}</span>
-                    <span className="block text-sm text-muted">
-                      {fmtDate(p.starts_at)}
-                      {!p.all_day ? ` ${fmtTime(p.starts_at)}` : ""}
-                      {p.ends_at && fmtDate(p.ends_at) !== fmtDate(p.starts_at) ? ` – ${fmtDate(p.ends_at)}` : ""} · {categoryLabel(p.category)}
-                    </span>
-                  </button>
-                  <div className="flex flex-wrap gap-1">
-                    <Badge tone={p.status === "cancelled" ? "red" : p.status === "completed" ? "purple" : p.status === "draft" ? "neutral" : "blue"}>
-                      {STATUS_LABELS[p.status]}
-                    </Badge>
-                    <Badge tone={published ? "green" : "neutral"}>{published ? PUBLICATION_MODE_LABELS[p.publication_mode].split(" (")[0] : "Not public"}</Badge>
-                  </div>
-                </div>
-                {matched?.length ? (
-                  <p className="text-xs text-green-800">
-                    Recorded GPS visit nearby: {fmtDateTime(matched[0].started_at)}–{fmtTime(matched[0].ended_at)}
-                  </p>
-                ) : p.status === "completed" ? (
-                  <p className="text-xs text-muted">
-                    {p.completion_source === "gps" ? "Completed: confirmed by GPS" : "Completed: confirmed by you (no matching GPS visit)"}
-                    {p.actual_started_at ? ` · actually ${fmtDateTime(p.actual_started_at)}${p.actual_ended_at ? `–${fmtTime(p.actual_ended_at)}` : ""}` : ""}
-                  </p>
-                ) : null}
-                <div className="flex flex-wrap gap-1">
-                  <Button size="sm" variant="secondary" onClick={() => setDraft(fromRow(p))}>
-                    Edit
-                  </Button>
-                  {p.status === "draft" && (
-                    <Button size="sm" disabled={busy} onClick={() => quickStatus(p, "planned")}>
-                      Publish
-                    </Button>
-                  )}
-                  {p.status !== "cancelled" && p.status !== "completed" && (
-                    <>
-                      <Button size="sm" variant="secondary" disabled={busy} onClick={() => quickStatus(p, "completed")}>
-                        Mark completed
+      {plansByStatusSection(shown, filter === "upcoming").map((sec) => (
+        <section key={sec.key} className="space-y-2">
+          {sec.title && (
+            <h3 className="pt-2 text-sm font-bold uppercase tracking-[.06em] text-muted">
+              {sec.title} ({sec.items.length})
+            </h3>
+          )}
+          <ul className="space-y-2">
+            {sec.items.map((p) => {
+              const published = isPublished(p.status, p.publication_mode);
+              const matched = visitsByPlan[p.id];
+              return (
+                <li key={p.id}>
+                  <Card className="space-y-2 p-3">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <button type="button" className="text-left" onClick={() => setDraft(fromRow(p))}>
+                        <span className="block font-semibold text-accent underline-offset-2 hover:underline">{p.title}</span>
+                        <span className="block text-sm text-muted">
+                          {fmtDate(p.starts_at)}
+                          {!p.all_day ? ` ${fmtTime(p.starts_at)}` : ""}
+                          {p.ends_at && fmtDate(p.ends_at) !== fmtDate(p.starts_at) ? ` – ${fmtDate(p.ends_at)}` : ""} · {categoryLabel(p.category)}
+                        </span>
+                      </button>
+                      <div className="flex flex-wrap gap-1">
+                        <Badge tone={p.status === "cancelled" ? "red" : p.status === "completed" ? "purple" : p.status === "draft" ? "neutral" : "blue"}>
+                          {STATUS_LABELS[p.status]}
+                        </Badge>
+                        <Badge tone={published ? "green" : "neutral"}>
+                          {published ? PUBLICATION_MODE_LABELS[p.publication_mode].split(" (")[0] : "Not public"}
+                        </Badge>
+                      </div>
+                    </div>
+                    {matched?.length ? (
+                      <p className="text-xs text-green-800">
+                        Recorded GPS visit nearby: {fmtDateTime(matched[0].started_at)}–{fmtTime(matched[0].ended_at)}
+                      </p>
+                    ) : p.status === "completed" ? (
+                      <p className="text-xs text-muted">
+                        {p.completion_source === "gps" ? "Completed: confirmed by GPS" : "Completed: confirmed by you (no matching GPS visit)"}
+                        {p.actual_started_at
+                          ? ` · actually ${fmtDateTime(p.actual_started_at)}${p.actual_ended_at ? `–${fmtTime(p.actual_ended_at)}` : ""}`
+                          : ""}
+                      </p>
+                    ) : null}
+                    <div className="flex flex-wrap gap-1">
+                      <Button size="sm" variant="secondary" onClick={() => setDraft(fromRow(p))}>
+                        Edit
                       </Button>
-                      <Button size="sm" variant="secondary" disabled={busy} onClick={() => quickStatus(p, "cancelled")}>
-                        Cancel plan
+                      {p.status === "draft" && (
+                        <Button size="sm" disabled={busy} onClick={() => quickStatus(p, "planned")}>
+                          Publish
+                        </Button>
+                      )}
+                      {p.status !== "cancelled" && p.status !== "completed" && (
+                        <>
+                          <Button size="sm" variant="secondary" disabled={busy} onClick={() => quickStatus(p, "completed")}>
+                            Mark completed
+                          </Button>
+                          <Button size="sm" variant="secondary" disabled={busy} onClick={() => quickStatus(p, "cancelled")}>
+                            Cancel plan
+                          </Button>
+                        </>
+                      )}
+                      <Button size="sm" variant="ghost" onClick={() => setDraft({ ...fromRow(p), id: undefined, title: `${p.title} (copy)`, status: "draft" })}>
+                        Duplicate
                       </Button>
-                    </>
-                  )}
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => setDraft({ ...fromRow(p), id: undefined, title: `${p.title} (copy)`, status: "draft" })}
-                  >
-                    Duplicate
-                  </Button>
-                  <Button size="sm" variant="ghost" onClick={() => setRecurFor(recurFor === p.id ? null : p.id)}>
-                    Repeat…
-                  </Button>
-                  <ConfirmButton disabled={busy} prompt="Remove from the public board?" confirmLabel="Archive" onConfirm={() => archive(p)}>
-                    Archive
-                  </ConfirmButton>
-                  <ConfirmButton disabled={busy} prompt="Delete permanently? This cannot be undone." confirmLabel="Delete" onConfirm={() => deleteForever(p)}>
-                    Delete
-                  </ConfirmButton>
-                </div>
-                {recurFor === p.id && <RecurPanel busy={busy} onCreate={(every, count) => recur(p, every, count)} />}
-              </Card>
-            </li>
-          );
-        })}
-      </ul>
+                      <Button size="sm" variant="ghost" onClick={() => setRecurFor(recurFor === p.id ? null : p.id)}>
+                        Repeat…
+                      </Button>
+                      <ConfirmButton disabled={busy} prompt="Remove from the public board?" confirmLabel="Archive" onConfirm={() => archive(p)}>
+                        Archive
+                      </ConfirmButton>
+                      <ConfirmButton
+                        disabled={busy}
+                        prompt="Delete permanently? This cannot be undone."
+                        confirmLabel="Delete"
+                        onConfirm={() => deleteForever(p)}
+                      >
+                        Delete
+                      </ConfirmButton>
+                    </div>
+                    {recurFor === p.id && <RecurPanel busy={busy} onCreate={(every, count) => recur(p, every, count)} />}
+                  </Card>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      ))}
       {beyond.length > 0 && (
         <div className="flex flex-col items-center gap-1 pt-2">
           <Button variant="secondary" onClick={() => setDays((d) => d + PLAN_WINDOW_DAYS)}>
@@ -636,7 +673,15 @@ function RecurPanel({ busy, onCreate }: { busy: boolean; onCreate: (every: strin
 }
 
 function NewVenuePanel({ onCreated, onCancel }: { onCreated: (v: VenueOption) => void; onCancel: () => void }) {
-  const [form, setForm] = useState({ name: "", category: "restaurant", address: "", lat: null as number | null, lng: null as number | null, public_area_label: "", is_public: true });
+  const [form, setForm] = useState({
+    name: "",
+    category: "restaurant",
+    address: "",
+    lat: null as number | null,
+    lng: null as number | null,
+    public_area_label: "",
+    is_public: true,
+  });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   async function create() {
@@ -695,15 +740,7 @@ function NewVenuePanel({ onCreated, onCancel }: { onCreated: (v: VenueOption) =>
 }
 
 /** One "Did this happen?" answer: confirm with the real times, or cancel. */
-function OutcomeRow({
-  plan,
-  busy,
-  onAnswer,
-}: {
-  plan: PlanRow;
-  busy: boolean;
-  onAnswer: (status: PlanStatus, extra?: Record<string, unknown>) => void;
-}) {
+function OutcomeRow({ plan, busy, onAnswer }: { plan: PlanRow; busy: boolean; onAnswer: (status: PlanStatus, extra?: Record<string, unknown>) => void }) {
   const [open, setOpen] = useState(false);
   const plannedEnd = plan.ends_at ?? new Date(Date.parse(plan.starts_at) + 2 * 3600_000).toISOString();
   const [t, setT] = useState({

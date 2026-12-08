@@ -99,13 +99,10 @@ export const planInputSchema = z
     message: "Latitude and longitude must be provided together",
     path: ["lat"],
   })
-  .refine(
-    (p) => !(SENSITIVE_CATEGORIES.has(p.category) && p.publication_mode === "exact_venue" && !p.confirm_sensitive_exact),
-    {
-      message: "Sensitive categories need explicit confirmation to publish the exact venue",
-      path: ["publication_mode"],
-    },
-  );
+  .refine((p) => !(SENSITIVE_CATEGORIES.has(p.category) && p.publication_mode === "exact_venue" && !p.confirm_sensitive_exact), {
+    message: "Sensitive categories need explicit confirmation to publish the exact venue",
+    path: ["publication_mode"],
+  });
 
 export const planPatchSchema = z
   .object({
@@ -185,6 +182,26 @@ export const STATUS_LABELS: Record<PlanStatus, string> = {
   cancelled: "Cancelled",
   completed: "Completed",
 };
+
+/**
+ * Upcoming plans in sections by how definite they are: confirmed first, then
+ * planned (including changed and drafts), then cancelled, then completed. Each section keeps the order it was given. Empty sections are left out.
+ */
+export const PLAN_STATUS_SECTIONS: { key: string; title: string; statuses: readonly PlanStatus[] }[] = [
+  { key: "confirmed", title: "Confirmed", statuses: ["confirmed"] },
+  { key: "planned", title: "Planned", statuses: ["planned", "changed", "draft"] },
+  { key: "cancelled", title: "Cancelled", statuses: ["cancelled"] },
+  { key: "completed", title: "Completed", statuses: ["completed"] },
+];
+
+export function plansByStatusSection<T extends { status: string }>(items: readonly T[], grouped = true): { key: string; title: string; items: T[] }[] {
+  if (!grouped) return items.length ? [{ key: "all", title: "", items: [...items] }] : [];
+  return PLAN_STATUS_SECTIONS.map((s) => ({
+    key: s.key,
+    title: s.title,
+    items: items.filter((p) => (s.statuses as readonly string[]).includes(p.status)),
+  })).filter((s) => s.items.length > 0);
+}
 
 export interface StopVenue {
   name: string;
@@ -288,9 +305,7 @@ export function windowPlans<T extends { starts_at: string; ends_at: string | nul
  * before 8:30 pm). Past: latest day first, latest time first within it. Pure.
  */
 export function planListOrder<T extends { starts_at: string }>(items: readonly T[], dayOf: (iso: string) => string, direction: "upcoming" | "past"): T[] {
-  return direction === "upcoming"
-    ? [...items].sort((a, b) => a.starts_at.localeCompare(b.starts_at))
-    : latestFirstWithinDay(items, dayOf, "descending");
+  return direction === "upcoming" ? [...items].sort((a, b) => a.starts_at.localeCompare(b.starts_at)) : latestFirstWithinDay(items, dayOf, "descending");
 }
 
 /**
