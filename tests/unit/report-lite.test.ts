@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { hasReason, liteRequestSchema, londonDayStartMs, reportLiteCsv, reportLiteText, staysForPlace, type LitePlace, type StayRecord } from "@/lib/report-lite";
+import {
+  hasReason,
+  liteFingerprintInput,
+  liteRequestSchema,
+  londonDayStartMs,
+  reportLiteCsv,
+  reportLiteText,
+  staysForPlace,
+  type LitePlace,
+  type StayRecord,
+} from "@/lib/report-lite";
 
 const stay = (at: string, until: string | null, lat: number, lng: number, extra: Partial<StayRecord> = {}): StayRecord => ({
   observed_at: at,
@@ -12,7 +22,16 @@ const stay = (at: string, until: string | null, lat: number, lng: number, extra:
   ...extra,
 });
 
-const place = (extra: Partial<LitePlace> = {}): LitePlace => ({ name: "Example", lat: 53.38, lng: -1.47, radius_m: 500, boundary: null, from: "2024-09-01", to: "2024-09-30", ...extra });
+const place = (extra: Partial<LitePlace> = {}): LitePlace => ({
+  name: "Example",
+  lat: 53.38,
+  lng: -1.47,
+  radius_m: 500,
+  boundary: null,
+  from: "2024-09-01",
+  to: "2024-09-30",
+  ...extra,
+});
 
 describe("londonDayStartMs", () => {
   it("is midnight UTC in winter", () => {
@@ -37,7 +56,18 @@ describe("staysForPlace", () => {
     expect(got[2].place).toBe("Example area");
   });
   it("uses an outline when given", () => {
-    const box = { type: "Polygon" as const, coordinates: [[[-1.5, 53.3], [-1.4, 53.3], [-1.4, 53.5], [-1.5, 53.5], [-1.5, 53.3]] as [number, number][]] };
+    const box = {
+      type: "Polygon" as const,
+      coordinates: [
+        [
+          [-1.5, 53.3],
+          [-1.4, 53.3],
+          [-1.4, 53.5],
+          [-1.5, 53.5],
+          [-1.5, 53.3],
+        ] as [number, number][],
+      ],
+    };
     expect(staysForPlace(all, place({ radius_m: null, boundary: box })).length).toBe(4);
   });
 });
@@ -50,7 +80,9 @@ describe("the report", () => {
     const text = reportLiteText(r);
     expect(text).toContain("WHY THIS REPORT IS BEING MADE\nMy own words.");
     expect(text).toContain("1 stay, 2 h in all");
-    expect(text).toContain("APPENDIX (EVERY STAY)");
+    expect(text).toContain("\f\nAPPENDIX: EVERY STAY");
+    expect(text).toContain("not a full record of all movements");
+    expect(text).not.toContain("SUBJECT OF THIS REPORT");
     expect(reportLiteCsv(r).split("\r\n")).toHaveLength(2);
   });
   it("puts each place's own words under that place, and needs a reason somewhere", () => {
@@ -63,6 +95,35 @@ describe("the report", () => {
     expect(text).toContain("Reporter's words about this place: Words about the second place.");
     expect(hasReason("", [a])).toBe(true);
     expect(hasReason("", [place()])).toBe(false);
+  });
+  it("names the subject, the sources and the fingerprint when given", () => {
+    const r = {
+      reason: "Words here.",
+      places: [place()],
+      stays: [[]],
+      preparedAt: "2024-10-01T09:00:00Z",
+      site: "https://example.test",
+      fingerprint: "ab12",
+      subject: {
+        name: "A Person",
+        sex: "Male",
+        dob: "1980-01-02",
+        address: "1 Example Street",
+        google_from: "2018-11-21",
+        google_to: "2026-11-17",
+        followmee_from: "2026-11-17",
+      },
+    };
+    const text = reportLiteText(r);
+    expect(text).toContain("SUBJECT OF THIS REPORT\nName: A Person\nSex: Male\nDate of birth: 2 Jan 1980\nHome address: 1 Example Street");
+    expect(text).toContain("Google Maps Timeline");
+    expect(text).toContain("Report fingerprint (SHA-256): ab12");
+    expect(text.indexOf("STEPS TAKEN TO PREVENT MODIFICATION")).toBeLessThan(text.indexOf("APPENDIX"));
+  });
+  it("fingerprints places and stays, not the words", () => {
+    const a = liteFingerprintInput({ places: [place({ note: "one" })], stays: [[]] });
+    expect(liteFingerprintInput({ places: [place({ note: "two" })], stays: [[]] })).toBe(a);
+    expect(liteFingerprintInput({ places: [place({ to: "2024-09-29" })], stays: [[]] })).not.toBe(a);
   });
   it("allows at most 10 places and needs From before To", () => {
     expect(liteRequestSchema.safeParse({ places: Array(11).fill(place()) }).success).toBe(false);

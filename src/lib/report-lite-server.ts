@@ -2,6 +2,7 @@ import "server-only";
 import { createServiceClient } from "@/lib/supabase/server";
 import { getPublicHistory, type PublicHistoryRecord } from "@/lib/public-data";
 import { ALL_TIME_FROM } from "@/lib/history-range";
+import type { ReportSubject } from "@/lib/report-lite";
 
 /**
  * Report Lite on or off (owner's switch in admin Settings). Separate from the
@@ -24,6 +25,27 @@ export async function setReportLiteEnabled(enabled: boolean): Promise<void> {
     .from("system_state")
     .upsert({ key: KEY, value: { enabled }, updated_at: new Date().toISOString() }, { onConflict: "key" });
   if (error) throw error;
+}
+
+/** Who reports are about and where the record comes from (system_state "report_subject"), or null. */
+export async function reportSubject(): Promise<ReportSubject | null> {
+  try {
+    const { data } = await createServiceClient().from("system_state").select("value").eq("key", "report_subject").maybeSingle();
+    const v = data?.value as Record<string, unknown> | null;
+    if (!v || typeof v !== "object") return null;
+    const pick = (k: keyof ReportSubject) => (typeof v[k] === "string" && (v[k] as string).trim() ? (v[k] as string).trim().slice(0, 300) : undefined);
+    return {
+      name: pick("name"),
+      sex: pick("sex"),
+      dob: pick("dob"),
+      address: pick("address"),
+      google_from: pick("google_from"),
+      google_to: pick("google_to"),
+      followmee_from: pick("followmee_from"),
+    };
+  } catch {
+    return null;
+  }
 }
 
 // Every published stay (a few thousand), kept for five minutes.

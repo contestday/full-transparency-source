@@ -136,6 +136,20 @@ const when = (s: LiteStay) =>
 
 const positionText = (s: LiteStay) => `${s.lat.toFixed(5)}, ${s.lng.toFixed(5)}${s.cell_m ? ` (grid square ${s.cell_m} m)` : " (exact)"}`;
 
+/** Who the report is about, and where the record comes from (owner's settings: system_state "report_subject"). */
+export interface ReportSubject {
+  name?: string;
+  sex?: string;
+  /** YYYY-MM-DD */
+  dob?: string;
+  address?: string;
+  /** Google Maps Timeline covers these days (YYYY-MM-DD). */
+  google_from?: string;
+  google_to?: string;
+  /** FollowMee live tracking from this day (YYYY-MM-DD). */
+  followmee_from?: string;
+}
+
 export interface LiteReport {
   /** The reporter's words about the whole report (may be empty when each place has its own). */
   reason: string;
@@ -143,6 +157,32 @@ export interface LiteReport {
   stays: LiteStay[][];
   preparedAt: string;
   site: string;
+  subject?: ReportSubject | null;
+  /** SHA-256 of liteFingerprintInput(): the same places, dates and record give the same value. */
+  fingerprint?: string;
+}
+
+/** A line on its own that starts a new page (PDF and Word); a rule in the text file. */
+export const PAGE_BREAK = "\f";
+
+/**
+ * What the fingerprint covers: the chosen places, areas and dates and every
+ * stay found. Not the reporter's words or the time it was made, so making the
+ * same report again gives the same fingerprint unless the record has changed.
+ */
+export function liteFingerprintInput(r: Pick<LiteReport, "places" | "stays">): string {
+  return JSON.stringify(
+    r.places.map((p, i) => ({
+      name: p.name,
+      lat: p.lat,
+      lng: p.lng,
+      radius_m: p.radius_m,
+      boundary: p.radius_m === null ? (p.boundary ?? null) : null,
+      from: p.from,
+      to: p.to,
+      stays: (r.stays[i] ?? []).map((s) => [s.from, s.until, s.place, s.lat, s.lng, s.cell_m]),
+    })),
+  );
 }
 
 /** The reporter's own words about one place, if any. */
@@ -163,24 +203,81 @@ export function summaryLines(r: LiteReport): string[] {
   });
 }
 
-const NOTES = [
-  "Stays are times the record shows staying in one place. Journeys between them are not listed.",
-  "Positions are as published: public venues are exact; other places are shown as a grid square (its size is given).",
-  "The home area is never published, so time at home is not in this report.",
-  "Times are UK time.",
-];
+const dayText = (d?: string) => (d ? fmtDate(`${d}T12:00:00Z`) : "");
+
+function subjectLines(s: ReportSubject | null | undefined): string[] {
+  if (!s?.name) return [];
+  return [
+    "SUBJECT OF THIS REPORT",
+    `Name: ${s.name}`,
+    ...(s.sex ? [`Sex: ${s.sex}`] : []),
+    ...(s.dob ? [`Date of birth: ${dayText(s.dob)}`] : []),
+    ...(s.address ? [`Home address: ${s.address}`] : []),
+    "The location record is of this person's own phone, published by them.",
+    "",
+  ];
+}
+
+function scopeLines(r: LiteReport): string[] {
+  const one = r.places.length === 1;
+  return [
+    "WHAT THIS REPORT IS, AND IS NOT",
+    "- This is an extract from the location record. It is not a full record of all movements.",
+    `- It is filtered by place and time: it lists only stays inside the ${one ? "area" : "areas"} and dates in the summary above. Anything outside ${one ? "it" : "them"} is left out, however close.`,
+    "- Journeys between stays are not listed.",
+    "- The home area is never published, so time at home is not in this report.",
+    "- The places, dates and any words in it were chosen by the person who made the report. The subject did not prepare, see or approve it.",
+    "",
+  ];
+}
+
+function sourceLines(s: ReportSubject | null | undefined): string[] {
+  const g = s?.google_from && s?.google_to ? `${dayText(s.google_from)} to ${dayText(s.google_to)}` : "before the app was published";
+  const f = s?.followmee_from ? `${dayText(s.followmee_from)}, when the app was published, to date` : "since the app was published";
+  return [
+    "WHERE THE DATA COMES FROM",
+    `- History (${g}): Google Maps Timeline (Location History), exported from the subject's Android phone and imported in full. It includes the stays Google itself worked out.`,
+    `- Live (${f}): FollowMee, a GPS tracking app on the subject's phone. The site's server collects its readings automatically; they are not typed in.`,
+    "",
+    "HOW IT IS ANALYSED",
+    "- Google Timeline period: the stays are the ones Google Timeline detected, used as they are. Stays under 5 minutes are left out.",
+    "- FollowMee period: a stay is where the phone stayed within 150 m for at least 10 minutes. Readings less accurate than 200 m are ignored.",
+    "- Published positions: named public venues are exact; other places are shown as a grid square (its size is given).",
+    "- This report: a stay is included if its published position is inside the chosen area (a grid square counts if it overlaps a circle) and it overlaps the chosen dates (whole UK days, inclusive).",
+    "- Times are UK time. Lengths run from the start to the end of each stay.",
+    "",
+  ];
+}
+
+function integrityLines(r: LiteReport): string[] {
+  return [
+    "STEPS TAKEN TO PREVENT MODIFICATION",
+    "- Every GPS reading is stored with its source (Google Timeline or FollowMee) and that source's own record number. The database refuses the same reading twice.",
+    "- The Google Timeline file was fingerprinted (SHA-256) when imported. The fingerprint is kept with the import, and the same file cannot be imported again.",
+    "- FollowMee readings are fetched by the server directly from FollowMee, not entered by hand.",
+    "- Anything withdrawn from the public record is marked as withdrawn, with the time and a reason, in an activity log that cannot be edited or deleted through the site.",
+    "- This report was made automatically from the record at the time shown above. The reporter's own words stay on their device and are not sent to the site.",
+    ...(r.fingerprint
+      ? [
+          `- Report fingerprint (SHA-256): ${r.fingerprint}`,
+          "  It covers the chosen places, areas and dates and every stay listed. Making the same report again gives the same fingerprint unless the record has changed; any change to the stays listed gives a different one.",
+        ]
+      : []),
+    "- The record is kept by the subject. It has not been independently certified.",
+    "",
+  ];
+}
 
 /** The finished report as text (also used for the PDF and Word files). */
 export function reportLiteText(r: LiteReport): string {
   const count = r.stays.reduce((n, l) => n + l.length, 0);
   const lines = [
-    "REPORT",
+    "REPORT OF RECORDED STAYS",
     `Prepared: ${fmtDateTime(r.preparedAt)} (UK time)`,
     `Source: the published location record at ${r.site}`,
     "",
-    ...(r.reason.trim()
-      ? ["WHY THIS REPORT IS BEING MADE", r.reason.trim(), "(In the reporter's own words. The site did not write or check this.)", ""]
-      : []),
+    ...subjectLines(r.subject),
+    ...(r.reason.trim() ? ["WHY THIS REPORT IS BEING MADE", r.reason.trim(), "(In the reporter's own words. The site did not write or check this.)", ""] : []),
     "SUMMARY",
     ...summaryLines(r).flatMap((l, i) => {
       const note = placeNote(r.places[i]);
@@ -188,12 +285,13 @@ export function reportLiteText(r: LiteReport): string {
     }),
     "",
     ...(r.places.some((p) => placeNote(p)) ? ["(Words about each place are the reporter's own. The site did not write or check them.)", ""] : []),
-    `In all: ${count} ${count === 1 ? "stay" : "stays"} across ${r.places.length} ${r.places.length === 1 ? "place" : "places"}.`,
+    `In all: ${count} ${count === 1 ? "stay" : "stays"} across ${r.places.length} ${r.places.length === 1 ? "place" : "places"}. Every stay is listed in the appendix.`,
     "",
-    "ABOUT THE RECORD",
-    ...NOTES.map((n) => `- ${n}`),
-    "",
-    "APPENDIX (EVERY STAY)",
+    ...scopeLines(r),
+    ...sourceLines(r.subject),
+    ...integrityLines(r),
+    PAGE_BREAK,
+    "APPENDIX: EVERY STAY",
   ];
   r.places.forEach((p, i) => {
     lines.push("", `${i + 1}. ${p.name.toUpperCase()} (${areaText(p)}, ${periodText(p)})`);
@@ -206,12 +304,12 @@ export function reportLiteText(r: LiteReport): string {
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
-/** The Word body: the same report, with the appendix as tables. */
+/** The Word body: the same report, with the appendix as tables on a new page. */
 export function reportLiteHtml(r: LiteReport): string {
   const text = reportLiteText(r);
-  const top = text.split("\nAPPENDIX (EVERY STAY)")[0];
-  const p = (l: string) => (l.trim() === "" ? "<p>&nbsp;</p>" : /^[A-Z ]+$/.test(l) ? `<p><b>${esc(l)}</b></p>` : `<p>${esc(l)}</p>`);
-  let html = top.split("\n").map(p).join("") + "<p>&nbsp;</p><p><b>APPENDIX (EVERY STAY)</b></p>";
+  const top = text.split(`\n${PAGE_BREAK}\n`)[0];
+  const p = (l: string) => (l.trim() === "" ? "<p>&nbsp;</p>" : /^[A-Z ,:]+$/.test(l) ? `<p><b>${esc(l)}</b></p>` : `<p>${esc(l)}</p>`);
+  let html = top.split("\n").map(p).join("") + `<p style="page-break-before:always"><b>APPENDIX: EVERY STAY</b></p>`;
   r.places.forEach((pl, i) => {
     html += `<p>&nbsp;</p><p><b>${i + 1}. ${esc(pl.name)}</b> (${esc(areaText(pl))}, ${esc(periodText(pl))})</p>`;
     if (placeNote(pl)) html += `<p><i>Reporter's words: ${esc(placeNote(pl))}</i></p>`;
