@@ -31,7 +31,7 @@ export function PoliceReportsToggle({ initial, watchersOn }: { initial: boolean;
   return (
     <Card className="space-y-3 p-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-lg font-semibold">Reporting</h2>
+        <h2 className="text-lg font-semibold">Full report (watch links)</h2>
         <Badge tone={enabled ? "green" : "neutral"}>{enabled ? "On" : "Off"}</Badge>
       </div>
       <p className="text-sm text-muted">

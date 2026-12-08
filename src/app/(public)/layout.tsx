@@ -4,11 +4,13 @@ import { NotifyPrompt } from "@/components/notify-prompt";
 import { JourneyTracker } from "@/components/journey-tracker";
 import { optionalEnv } from "@/lib/env";
 import { BottomTabBar } from "@/components/bottom-tab-bar";
+import { ReportBanner } from "@/components/report-banner";
 
 export default function PublicLayout({ children }: LayoutProps<"/">) {
   return (
     <>
       <SiteHeader />
+      <ReportBanner />
       {/* Only when this device has a watch link saved (not on the watch page itself). */}
       <NotifyPrompt compact target="watch" vapidPublicKey={optionalEnv("VAPID_PUBLIC_KEY") ?? null} />
       {/* Pages lay out their own page-head band and content container. */}
