@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { liteRequestSchema, londonDayStartMs, reportLiteCsv, reportLiteText, staysForPlace, type LitePlace, type StayRecord } from "@/lib/report-lite";
+import { hasReason, liteRequestSchema, londonDayStartMs, reportLiteCsv, reportLiteText, staysForPlace, type LitePlace, type StayRecord } from "@/lib/report-lite";
 
 const stay = (at: string, until: string | null, lat: number, lng: number, extra: Partial<StayRecord> = {}): StayRecord => ({
   observed_at: at,
@@ -52,6 +52,17 @@ describe("the report", () => {
     expect(text).toContain("1 stay, 2 h in all");
     expect(text).toContain("APPENDIX (EVERY STAY)");
     expect(reportLiteCsv(r).split("\r\n")).toHaveLength(2);
+  });
+  it("puts each place's own words under that place, and needs a reason somewhere", () => {
+    const a = place({ name: "First", note: "Words about the first place." });
+    const b = place({ name: "Second", note: "Words about the second\nplace." });
+    const text = reportLiteText({ reason: "", places: [a, b], stays: [[], []], preparedAt: "2024-10-01T09:00:00Z", site: "https://example.test" });
+    expect(text).not.toContain("WHY THIS REPORT IS BEING MADE");
+    expect(text).toContain("1. First:");
+    expect(text).toContain("Reporter's words about this place: Words about the first place.");
+    expect(text).toContain("Reporter's words about this place: Words about the second place.");
+    expect(hasReason("", [a])).toBe(true);
+    expect(hasReason("", [place()])).toBe(false);
   });
   it("allows at most 10 places and needs From before To", () => {
     expect(liteRequestSchema.safeParse({ places: Array(11).fill(place()) }).success).toBe(false);

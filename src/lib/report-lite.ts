@@ -47,6 +47,8 @@ export const litePlaceSchema = z
     boundary: boundary.nullable().optional(),
     from: day,
     to: day,
+    /** Why this place is in the report, in the reporter's own words. Kept in the browser: never sent to the server. */
+    note: z.string().max(LITE_REASON_MAX).optional(),
   })
   .refine((p) => p.from <= p.to, { message: "The From date must be on or before the To date" })
   .refine((p) => p.radius_m !== null || !!p.boundary, { message: "Choose an area" });
@@ -135,12 +137,20 @@ const when = (s: LiteStay) =>
 const positionText = (s: LiteStay) => `${s.lat.toFixed(5)}, ${s.lng.toFixed(5)}${s.cell_m ? ` (grid square ${s.cell_m} m)` : " (exact)"}`;
 
 export interface LiteReport {
+  /** The reporter's words about the whole report (may be empty when each place has its own). */
   reason: string;
   places: LitePlace[];
   stays: LiteStay[][];
   preparedAt: string;
   site: string;
 }
+
+/** The reporter's own words about one place, if any. */
+export const placeNote = (p: Pick<LitePlace, "note">) => p.note?.trim() || "";
+
+/** Is there a reason, overall or for at least one place? */
+export const hasReason = (reason: string, places: Pick<LitePlace, "note">[]) =>
+  reason.trim().length >= LITE_REASON_MIN || places.some((p) => placeNote(p).length >= LITE_REASON_MIN);
 
 /** One line per place for the summary. */
 export function summaryLines(r: LiteReport): string[] {
@@ -168,13 +178,16 @@ export function reportLiteText(r: LiteReport): string {
     `Prepared: ${fmtDateTime(r.preparedAt)} (UK time)`,
     `Source: the published location record at ${r.site}`,
     "",
-    "WHY THIS REPORT IS BEING MADE",
-    r.reason.trim(),
-    "(In the reporter's own words. The site did not write or check this.)",
-    "",
+    ...(r.reason.trim()
+      ? ["WHY THIS REPORT IS BEING MADE", r.reason.trim(), "(In the reporter's own words. The site did not write or check this.)", ""]
+      : []),
     "SUMMARY",
-    ...summaryLines(r),
+    ...summaryLines(r).flatMap((l, i) => {
+      const note = placeNote(r.places[i]);
+      return note ? [l, `   Reporter's words about this place: ${note.replace(/\s*\n\s*/g, " ")}`] : [l];
+    }),
     "",
+    ...(r.places.some((p) => placeNote(p)) ? ["(Words about each place are the reporter's own. The site did not write or check them.)", ""] : []),
     `In all: ${count} ${count === 1 ? "stay" : "stays"} across ${r.places.length} ${r.places.length === 1 ? "place" : "places"}.`,
     "",
     "ABOUT THE RECORD",
@@ -201,6 +214,7 @@ export function reportLiteHtml(r: LiteReport): string {
   let html = top.split("\n").map(p).join("") + "<p>&nbsp;</p><p><b>APPENDIX (EVERY STAY)</b></p>";
   r.places.forEach((pl, i) => {
     html += `<p>&nbsp;</p><p><b>${i + 1}. ${esc(pl.name)}</b> (${esc(areaText(pl))}, ${esc(periodText(pl))})</p>`;
+    if (placeNote(pl)) html += `<p><i>Reporter's words: ${esc(placeNote(pl))}</i></p>`;
     const list = r.stays[i] ?? [];
     if (!list.length) {
       html += "<p>No stays recorded.</p>";

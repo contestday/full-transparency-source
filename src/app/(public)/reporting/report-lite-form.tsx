@@ -11,11 +11,12 @@ import type { GeocodeResult } from "@/lib/geocode";
 import { RANGE_PRESETS, type DateRange } from "@/lib/report-range";
 import {
   areaText,
+  hasReason,
+  placeNote,
   LITE_DEFAULT_RADIUS_M,
   LITE_MAX_PLACES,
   LITE_RADII,
   LITE_REASON_MAX,
-  LITE_REASON_MIN,
   reportLiteCsv,
   reportLiteHtml,
   reportLiteText,
@@ -30,7 +31,9 @@ import { fmtDateTime } from "@/lib/format";
 const COLOURS = ["#245AD6", "#C62828", "#007B60", "#7E22CE", "#B45309", "#0E7490", "#BE185D", "#4D7C0F", "#1E3A8A", "#9A3412"];
 
 function placeShape(p: LitePlace) {
-  return p.radius_m === null && p.boundary ? p.boundary : { type: "Polygon" as const, coordinates: [circleRing({ lat: p.lat, lng: p.lng }, p.radius_m ?? LITE_DEFAULT_RADIUS_M)] };
+  return p.radius_m === null && p.boundary
+    ? p.boundary
+    : { type: "Polygon" as const, coordinates: [circleRing({ lat: p.lat, lng: p.lng }, p.radius_m ?? LITE_DEFAULT_RADIUS_M)] };
 }
 
 /** Add one place to the bundle: find it, choose the area, choose the dates. */
@@ -77,7 +80,10 @@ function AddPlace({ onAdd, onCancel, first }: { onAdd: (p: LitePlace) => void; o
                   type="button"
                   aria-pressed={radius === null}
                   onClick={() => setRadius(null)}
-                  className={cn("min-h-9 rounded-full border px-3 text-sm font-semibold", radius === null ? "border-accent bg-accent text-white" : "border-border bg-white hover:bg-sky")}
+                  className={cn(
+                    "min-h-9 rounded-full border px-3 text-sm font-semibold",
+                    radius === null ? "border-accent bg-accent text-white" : "border-border bg-white hover:bg-sky",
+                  )}
                 >
                   The whole of {found.name}
                 </button>
@@ -88,7 +94,10 @@ function AddPlace({ onAdd, onCancel, first }: { onAdd: (p: LitePlace) => void; o
                   type="button"
                   aria-pressed={radius === r.m}
                   onClick={() => setRadius(r.m)}
-                  className={cn("min-h-9 rounded-full border px-3 text-sm font-semibold", radius === r.m ? "border-accent bg-accent text-white" : "border-border bg-white hover:bg-sky")}
+                  className={cn(
+                    "min-h-9 rounded-full border px-3 text-sm font-semibold",
+                    radius === r.m ? "border-accent bg-accent text-white" : "border-border bg-white hover:bg-sky",
+                  )}
                 >
                   Within {r.label}
                 </button>
@@ -138,10 +147,14 @@ export function ReportLiteForm() {
   async function prepare() {
     setError(null);
     if (!places.length) return setError("Add at least one place.");
-    if (reason.trim().length < LITE_REASON_MIN) return setError("Say why you are making this report.");
+    if (!hasReason(reason, places)) return setError("Say why you are reporting: for each place, or for the report as a whole.");
     setBusy(true);
     try {
-      const res = await fetch("/api/public/report-lite", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ places }) });
+      const res = await fetch("/api/public/report-lite", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ places: places.map((p) => ({ ...p, note: undefined })) }),
+      });
       const body = (await res.json().catch(() => ({}))) as { stays?: LiteStay[][]; error?: string };
       if (!res.ok || !body.stays) throw new Error(body.error ?? "Could not prepare the report. Please try again.");
       setReport({ reason: reason.trim(), places, stays: body.stays, preparedAt: new Date().toISOString(), site: location.origin });
@@ -166,25 +179,48 @@ export function ReportLiteForm() {
         {places.length > 0 && (
           <ol className="space-y-2">
             {places.map((p, i) => (
-              <li key={i} className="flex items-start justify-between gap-3 rounded-xl border border-l-4 border-border bg-white p-3" style={{ borderLeftColor: COLOURS[i % COLOURS.length] }}>
-                <span className="min-w-0 text-sm">
-                  <span className="block font-semibold">
-                    {i + 1}. {p.name}
+              <li
+                key={i}
+                className="space-y-2 rounded-xl border border-l-4 border-border bg-white p-3"
+                style={{ borderLeftColor: COLOURS[i % COLOURS.length] }}
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <span className="min-w-0 text-sm">
+                    <span className="block font-semibold">
+                      {i + 1}. {p.name}
+                    </span>
+                    <span className="text-muted">
+                      {areaText(p)} · {p.from.split("-").reverse().join("/")} to {p.to.split("-").reverse().join("/")}
+                    </span>
                   </span>
-                  <span className="text-muted">
-                    {areaText(p)} · {p.from.split("-").reverse().join("/")} to {p.to.split("-").reverse().join("/")}
-                  </span>
-                </span>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => {
-                    setPlaces((l) => l.filter((_, j) => j !== i));
-                    changed();
-                  }}
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      setPlaces((l) => l.filter((_, j) => j !== i));
+                      changed();
+                    }}
+                  >
+                    Remove
+                  </Button>
+                </div>
+                <Field
+                  label="Why this place, in your own words"
+                  htmlFor={`lite-note-${i}`}
+                  hint="Goes in the report under this place, exactly as you write it."
                 >
-                  Remove
-                </Button>
+                  <Textarea
+                    id={`lite-note-${i}`}
+                    rows={3}
+                    maxLength={LITE_REASON_MAX}
+                    value={p.note ?? ""}
+                    onChange={(e) => {
+                      const note = e.target.value;
+                      setPlaces((l) => l.map((x, j) => (j === i ? { ...x, note } : x)));
+                      changed();
+                    }}
+                  />
+                </Field>
               </li>
             ))}
           </ol>
@@ -211,9 +247,13 @@ export function ReportLiteForm() {
 
       <section className="space-y-3" aria-labelledby="lite-why">
         <h2 id="lite-why" className="flex items-center gap-2 text-xl font-bold">
-          <span className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-navy text-sm text-white">2</span> Why you are reporting
+          <span className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-navy text-sm text-white">2</span> The report as a whole
         </h2>
-        <Field label="In your own words" htmlFor="lite-reason" hint="This goes at the top of the report exactly as you write it. The site never writes it for you.">
+        <Field
+          label="Anything about the whole report, in your own words (optional if you've written about each place)"
+          htmlFor="lite-reason"
+          hint="This goes at the top of the report exactly as you write it. The site never writes it for you."
+        >
           <Textarea
             id="lite-reason"
             rows={6}
@@ -243,15 +283,22 @@ export function ReportLiteForm() {
             Your report
           </h2>
           <Card className="space-y-4">
-            <div>
-              <p className="text-xs font-bold uppercase tracking-wide text-muted">Why this report is being made</p>
-              <p className="whitespace-pre-line">{report.reason}</p>
-            </div>
+            {report.reason && (
+              <div>
+                <p className="text-xs font-bold uppercase tracking-wide text-muted">Why this report is being made</p>
+                <p className="whitespace-pre-line">{report.reason}</p>
+              </div>
+            )}
             <div>
               <p className="text-xs font-bold uppercase tracking-wide text-muted">Summary</p>
               <ul className="space-y-1 text-sm">
                 {summaryLines(report).map((l, i) => (
-                  <li key={i}>{l}</li>
+                  <li key={i}>
+                    {l}
+                    {placeNote(report.places[i]) && (
+                      <span className="mt-1 block whitespace-pre-line border-l-2 border-border pl-2 italic">{placeNote(report.places[i])}</span>
+                    )}
+                  </li>
                 ))}
               </ul>
             </div>
