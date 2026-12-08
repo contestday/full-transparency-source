@@ -18,6 +18,8 @@ export const metadata: Metadata = {
   description:
     "Full Transparency: published movement history, upcoming plans and a live status marker.",
   applicationName: "Full Transparency",
+  // Google Search Console ownership check (not a secret).
+  verification: { google: "9B9-mx-bLqLj7Fh8IsD7xrAf5Ym5Z6f9f5sR13uvMBk" },
   manifest: "/full-transparency/pwa/manifest.webmanifest",
   icons: { apple: "/full-transparency/pwa/apple-touch-icon.png" },
   appleWebApp: { capable: true, title: "Full Transparency", statusBarStyle: "default" },
