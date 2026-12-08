@@ -29,6 +29,8 @@ import {
 } from "@/lib/report-lite";
 import { durationText } from "@/lib/area-visits";
 import { fmtDateTime } from "@/lib/format";
+import { JourneysReportForm } from "./journeys-form";
+import { JOURNEY_MAX_DAYS } from "@/lib/report-journeys";
 
 const COLOURS = ["#245AD6", "#C62828", "#007B60", "#7E22CE", "#B45309", "#0E7490", "#BE185D", "#4D7C0F", "#1E3A8A", "#9A3412"];
 
@@ -127,8 +129,8 @@ function AddPlace({ onAdd, onCancel, first }: { onAdd: (p: LitePlace) => void; o
   );
 }
 
-/** Report Lite: places and dates, the reason, then the report with every stay. */
-export function ReportLiteForm() {
+/** Stays report: places and dates, the reason, then the report with every stay. */
+function StaysReportForm() {
   const [places, setPlaces] = useState<LitePlace[]>([]);
   const [adding, setAdding] = useState(true);
   const [reason, setReason] = useState("");
@@ -372,6 +374,48 @@ export function ReportLiteForm() {
           </details>
         </section>
       )}
+    </div>
+  );
+}
+
+const KINDS = [
+  { id: "stays", title: "Stays in chosen places", text: "Every stay in one or more places, each with its own dates. Any length of time." },
+  {
+    id: "journeys",
+    title: "Every journey and stay",
+    text: `Everywhere on chosen dates: every stay and every recorded position while travelling. Up to ${JOURNEY_MAX_DAYS} days at a time.`,
+  },
+] as const;
+
+/** Report Lite: choose the kind of report, then fill it in. */
+export function ReportLiteForm() {
+  const [kind, setKind] = useState<(typeof KINDS)[number]["id"]>("stays");
+  return (
+    <div className="space-y-8">
+      <section className="space-y-3" aria-labelledby="lite-kind">
+        <h2 id="lite-kind" className="text-xl font-bold">
+          What kind of report?
+        </h2>
+        <div className="grid gap-3 sm:grid-cols-2" role="radiogroup" aria-labelledby="lite-kind">
+          {KINDS.map((k) => (
+            <button
+              key={k.id}
+              type="button"
+              role="radio"
+              aria-checked={kind === k.id}
+              onClick={() => setKind(k.id)}
+              className={cn(
+                "space-y-1 rounded-xl border-2 bg-white p-4 text-left",
+                kind === k.id ? "border-accent shadow-[0_0_0_3px_rgb(36_90_214/15%)]" : "border-border hover:bg-sky",
+              )}
+            >
+              <span className="block font-semibold">{k.title}</span>
+              <span className="block text-sm text-muted">{k.text}</span>
+            </button>
+          ))}
+        </div>
+      </section>
+      {kind === "stays" ? <StaysReportForm /> : <JourneysReportForm />}
     </div>
   );
 }

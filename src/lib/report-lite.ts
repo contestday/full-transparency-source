@@ -134,7 +134,7 @@ export function totalText(ms: number): string {
 const when = (s: LiteStay) =>
   `${fmtDateTime(s.from)}${s.until ? ` to ${londonDayKey(s.until) === londonDayKey(s.from) ? fmtTime(s.until) : fmtDateTime(s.until)}` : ""}`;
 
-const positionText = (s: LiteStay) => `${s.lat.toFixed(5)}, ${s.lng.toFixed(5)}${s.cell_m ? ` (grid square ${s.cell_m} m)` : " (exact)"}`;
+export const positionText = (s: LiteStay) => `${s.lat.toFixed(5)}, ${s.lng.toFixed(5)}${s.cell_m ? ` (grid square ${s.cell_m} m)` : " (exact)"}`;
 
 /** Who the report is about, and where the record comes from (owner's settings: system_state "report_subject"). */
 export interface ReportSubject {
@@ -203,9 +203,9 @@ export function summaryLines(r: LiteReport): string[] {
   });
 }
 
-const dayText = (d?: string) => (d ? fmtDate(`${d}T12:00:00Z`) : "");
+export const dayText = (d?: string) => (d ? fmtDate(`${d}T12:00:00Z`) : "");
 
-function subjectLines(s: ReportSubject | null | undefined): string[] {
+export function subjectLines(s: ReportSubject | null | undefined): string[] {
   if (!s?.name) return [];
   return [
     "SUBJECT OF THIS REPORT",
@@ -231,7 +231,13 @@ function scopeLines(r: LiteReport): string[] {
   ];
 }
 
-function sourceLines(s: ReportSubject | null | undefined): string[] {
+const STAYS_METHOD = [
+  "- This report: a stay is included if its published position is inside the chosen area (a grid square counts if it overlaps a circle) and it overlaps the chosen dates (whole UK days, inclusive).",
+  "- Times are UK time. Lengths run from the start to the end of each stay.",
+];
+
+/** Where the data comes from and how it is analysed; `method` says how this kind of report picks its records. */
+export function sourceLines(s: ReportSubject | null | undefined, method: string[] = STAYS_METHOD): string[] {
   const g = s?.google_from && s?.google_to ? `${dayText(s.google_from)} to ${dayText(s.google_to)}` : "before the app was published";
   const f = s?.followmee_from ? `${dayText(s.followmee_from)}, when the app was published, to date` : "since the app was published";
   return [
@@ -243,13 +249,16 @@ function sourceLines(s: ReportSubject | null | undefined): string[] {
     "- Google Timeline period: the stays are the ones Google Timeline detected, used as they are. Stays under 5 minutes are left out.",
     "- FollowMee period: a stay is where the phone stayed within 150 m for at least 10 minutes. Readings less accurate than 200 m are ignored.",
     "- Published positions: named public venues are exact; other places are shown as a grid square (its size is given).",
-    "- This report: a stay is included if its published position is inside the chosen area (a grid square counts if it overlaps a circle) and it overlaps the chosen dates (whole UK days, inclusive).",
-    "- Times are UK time. Lengths run from the start to the end of each stay.",
+    ...method,
     "",
   ];
 }
 
-function integrityLines(r: LiteReport): string[] {
+const STAYS_COVER =
+  "  It covers the chosen places, areas and dates and every stay listed. Making the same report again gives the same fingerprint unless the record has changed; any change to the stays listed gives a different one.";
+
+/** The steps against modification, with the report's fingerprint and what it covers. */
+export function integrityLines(r: { fingerprint?: string }, cover: string = STAYS_COVER): string[] {
   return [
     "STEPS TAKEN TO PREVENT MODIFICATION",
     "- Every GPS reading is stored with its source (Google Timeline or FollowMee) and that source's own record number. The database refuses the same reading twice.",
@@ -257,12 +266,7 @@ function integrityLines(r: LiteReport): string[] {
     "- FollowMee readings are fetched by the server directly from FollowMee, not entered by hand.",
     "- Anything withdrawn from the public record is marked as withdrawn, with the time and a reason, in an activity log that cannot be edited or deleted through the site.",
     "- This report was made automatically from the record at the time shown above. The reporter's own words stay on their device and are not sent to the site.",
-    ...(r.fingerprint
-      ? [
-          `- Report fingerprint (SHA-256): ${r.fingerprint}`,
-          "  It covers the chosen places, areas and dates and every stay listed. Making the same report again gives the same fingerprint unless the record has changed; any change to the stays listed gives a different one.",
-        ]
-      : []),
+    ...(r.fingerprint ? [`- Report fingerprint (SHA-256): ${r.fingerprint}`, cover] : []),
     "- The record is kept by the subject. It has not been independently certified.",
     "",
   ];
@@ -302,7 +306,7 @@ export function reportLiteText(r: LiteReport): string {
   return lines.join("\n");
 }
 
-const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+export const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 /** The Word body: the same report, with the appendix as tables on a new page. */
 export function reportLiteHtml(r: LiteReport): string {

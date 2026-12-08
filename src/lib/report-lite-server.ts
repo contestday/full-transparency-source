@@ -48,6 +48,22 @@ export async function reportSubject(): Promise<ReportSubject | null> {
   }
 }
 
+/** How often travel positions are published (minutes), for the journeys report; null if not known. */
+export async function trackIntervalMinutes(): Promise<number | null> {
+  try {
+    const { data } = await createServiceClient()
+      .from("publication_rules")
+      .select("configuration")
+      .eq("rule_type", "publish_tracks")
+      .eq("enabled", true)
+      .maybeSingle();
+    const m = Number((data?.configuration as { interval_minutes?: unknown } | null)?.interval_minutes);
+    return Number.isFinite(m) && m > 0 ? Math.max(3, m) : null;
+  } catch {
+    return null;
+  }
+}
+
 // Every published stay (a few thousand), kept for five minutes.
 let stays: { at: number; records: PublicHistoryRecord[] } | null = null;
 export async function allPublishedStays(): Promise<PublicHistoryRecord[]> {
