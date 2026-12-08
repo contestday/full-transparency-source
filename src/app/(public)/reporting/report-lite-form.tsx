@@ -128,7 +128,7 @@ function AddPlace({ onAdd, onCancel, first }: { onAdd: (p: LitePlace) => void; o
 }
 
 /** Report Lite: places and dates, the reason, then the report with every stay. */
-export function ReportLiteForm({ subject }: { subject: ReportSubject | null }) {
+export function ReportLiteForm() {
   const [places, setPlaces] = useState<LitePlace[]>([]);
   const [adding, setAdding] = useState(true);
   const [reason, setReason] = useState("");
@@ -157,11 +157,19 @@ export function ReportLiteForm({ subject }: { subject: ReportSubject | null }) {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ places: places.map((p) => ({ ...p, note: undefined })) }),
       });
-      const body = (await res.json().catch(() => ({}))) as { stays?: LiteStay[][]; error?: string };
+      const body = (await res.json().catch(() => ({}))) as { stays?: LiteStay[][]; subject?: ReportSubject | null; error?: string };
       if (!res.ok || !body.stays) throw new Error(body.error ?? "Could not prepare the report. Please try again.");
       const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(liteFingerprintInput({ places, stays: body.stays })));
       const fingerprint = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
-      setReport({ reason: reason.trim(), places, stays: body.stays, preparedAt: new Date().toISOString(), site: location.origin, subject, fingerprint });
+      setReport({
+        reason: reason.trim(),
+        places,
+        stays: body.stays,
+        preparedAt: new Date().toISOString(),
+        site: location.origin,
+        subject: body.subject ?? null,
+        fingerprint,
+      });
       setTimeout(() => document.getElementById("lite-report")?.scrollIntoView({ behavior: "smooth" }), 50);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not prepare the report.");
