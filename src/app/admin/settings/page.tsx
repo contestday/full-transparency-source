@@ -12,6 +12,8 @@ import { PasswordSettings } from "./password-settings";
 import { PoliceReportsToggle } from "./police-reports-toggle";
 import { ReportLiteToggle } from "./report-lite-toggle";
 import { reportLiteEnabled } from "@/lib/report-lite-server";
+import { SampleReportsSettings } from "./sample-reports-settings";
+import { listSampleReports } from "@/lib/sample-reports";
 import { countWatcherPoliceReports, policeReportsEnabled } from "@/lib/police-reports";
 import { emailConfigured, loadContactSettings } from "@/lib/incident-contacts";
 import type { LiveStatus } from "@/lib/live-status";
@@ -36,6 +38,7 @@ export default async function AdminSettingsPage({ searchParams }: PageProps<"/ad
     <div className="space-y-8">
       <PageHeader title="Settings" description="Integrations, privacy, publication and access." />
       <ReportLiteToggle initial={await reportLiteEnabled()} />
+      <SampleReportsSettings initial={await listSampleReports()} />
       <PoliceReportsToggle initial={await policeReportsEnabled()} watchersOn={await countWatcherPoliceReports().catch(() => 0)} />
       {breached && <PasswordSettings breached />}
       <Card>
