@@ -5,7 +5,7 @@ import { Button, Field, Input, Notice, Textarea } from "@/components/ui";
 import { api } from "@/lib/client-api";
 import { titleFileName } from "@/lib/file-name";
 import { draftFileText, saveReport, type ReportDraft } from "@/lib/report-draft";
-import { SAMPLE_DESCRIPTION_MAX, SAMPLE_SUBTITLE_MAX, SAMPLE_TITLE_MAX } from "@/lib/sample-report-types";
+import { SAMPLE_DESCRIPTION_MAX, SAMPLE_SUBTITLE_MAX, SAMPLE_TITLE_MAX, type SampleReport } from "@/lib/sample-report-types";
 
 /**
  * Keep the report to change it later: in this browser, or as a report file
@@ -16,7 +16,10 @@ export function ReportActions({
   savedId,
   onSaved,
   staff,
+  sample: openSample,
 }: {
+  /** The sample this report was opened from: I can save changes back to it. */
+  sample?: SampleReport;
   draft: ReportDraft;
   savedId: string | null;
   onSaved: (id: string) => void;
@@ -49,6 +52,25 @@ export function ReportActions({
     setMessage('Report file downloaded. Open it with "Open a report file" at the top of this page, on any device, to change the report.');
   }
 
+  async function updateSample() {
+    if (!openSample) return;
+    if (!draft.title.trim() || !draft.subtitle.trim()) return setError("Give the report a title and subtitle first: they become the sample's.");
+    if (!confirm(`Replace the sample "${openSample.title}" with this set-up? Everyone who opens it from now on gets the new version.`)) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api("/api/admin/sample-reports", {
+        method: "PATCH",
+        json: { item: { id: openSample.id, title: draft.title.trim(), subtitle: draft.subtitle.trim(), description: openSample.description, draft } },
+      });
+      setMessage("Changes saved to the sample. Everyone who opens it now gets this version (reload the page to see the card's new title).");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not save the changes");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function saveSample() {
     if (!sample) return;
     setBusy(true);
@@ -74,6 +96,11 @@ export function ReportActions({
         <Button type="button" variant="secondary" onClick={downloadFile}>
           Download report file
         </Button>
+        {staff && openSample && (
+          <Button type="button" disabled={busy} onClick={updateSample}>
+            {busy ? "Saving…" : `Save changes to the sample "${openSample.title}"`}
+          </Button>
+        )}
         {staff && !sample && (
           <Button type="button" variant="secondary" onClick={() => setSample({ title: draft.title, subtitle: draft.subtitle, description: "" })}>
             Save as a sample report
@@ -85,6 +112,7 @@ export function ReportActions({
         is then.
       </p>
       {message && <Notice tone="green">{message}</Notice>}
+      {error && !sample && <Notice tone="red">{error}</Notice>}
       {staff && sample && (
         <div className="space-y-2 rounded-lg border border-border bg-white p-3">
           <p className="text-sm font-semibold">Save as a sample report (shown to everyone on this page)</p>

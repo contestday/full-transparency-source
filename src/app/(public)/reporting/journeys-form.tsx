@@ -25,6 +25,7 @@ import { renderReportMap } from "@/lib/report-map";
 import type { JourneysDraft } from "@/lib/report-draft";
 import { fmtDate, fmtTime } from "@/lib/format";
 import { ReportActions } from "./report-actions";
+import type { SampleReport } from "@/lib/sample-report-types";
 import { Step } from "./step";
 import { TitleFields, titleProblem } from "./title-fields";
 
@@ -53,7 +54,10 @@ export function JourneysReportForm({
   onSaved,
   staff,
   autoPrepare,
+  sample,
 }: {
+  /** The sample this was opened from (only for me, to save changes to it). */
+  sample?: SampleReport;
   initial?: JourneysDraft;
   savedId: string | null;
   onSaved: (id: string) => void;
@@ -286,7 +290,7 @@ export function JourneysReportForm({
             />
             <p className="text-xs text-muted">The PDF and Word files include the map. Nothing is sent anywhere by the site: you send the report yourself.</p>
           </div>
-          <ReportActions draft={draft} savedId={savedId} onSaved={onSaved} staff={staff} />
+          <ReportActions draft={draft} savedId={savedId} onSaved={onSaved} staff={staff} sample={sample} />
 
           <details className="rounded-lg border border-border bg-white p-3">
             <summary className="cursor-pointer text-sm font-semibold">

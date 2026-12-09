@@ -43,12 +43,16 @@ export const POST = handle(async (request: Request) => {
 /** Change a sample's title, subtitle and description, or the order (the full list of ids). */
 export const PATCH = handle(async (request: Request) => {
   const { user, supabase } = await requireRole(["admin"]);
-  const body = await parseJson(request, z.object({ order: z.array(z.string()).optional(), item: z.object({ id: z.string(), ...words }).optional() }));
+  const body = await parseJson(
+    request,
+    z.object({ order: z.array(z.string()).optional(), item: z.object({ id: z.string(), ...words, draft: reportDraftSchema.optional() }).optional() }),
+  );
   let items = await listSampleReports();
   if (body.item) {
-    const { id, title, subtitle, description } = body.item;
+    const { id, title, subtitle, description, draft } = body.item;
     if (!items.some((i) => i.id === id)) throw new HttpError(404, "Not found");
-    items = items.map((i) => (i.id === id ? { ...i, title, subtitle, description, draft: { ...i.draft, title, subtitle } } : i));
+    // A new set-up (from Make a report) replaces the old one; anyone's own words are not kept.
+    items = items.map((i) => (i.id === id ? { ...i, title, subtitle, description, draft: { ...(draft ? sampleDraft(draft) : i.draft), title, subtitle } } : i));
   }
   if (body.order) {
     const byId = new Map(items.map((i) => [i.id, i]));
@@ -56,7 +60,12 @@ export const PATCH = handle(async (request: Request) => {
     items = [...ordered, ...items.filter((i) => !body.order!.includes(i.id))];
   }
   await saveSampleReports(items);
-  await auditStaff(supabase, user.id, { action: "sample_report.edited", resourceType: "sample_report", resourceId: body.item?.id ?? null });
+  await auditStaff(supabase, user.id, {
+    action: "sample_report.edited",
+    resourceType: "sample_report",
+    resourceId: body.item?.id ?? null,
+    metadata: { setup_changed: !!body.item?.draft },
+  });
   return json({ items });
 });
 

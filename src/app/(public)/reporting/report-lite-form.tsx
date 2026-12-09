@@ -26,11 +26,12 @@ export function ReportLiteForm({ samples, openSample }: { samples: SampleReport[
   // A link from admin (?sample=id) opens that sample.
   const linked = openSample ? samples.find((x) => x.id === openSample) : undefined;
   const [kind, setKind] = useState<Kind>(linked?.draft.kind ?? "stays");
-  const [loaded, setLoaded] = useState<{ n: number; draft?: ReportDraft; savedId: string | null; auto: boolean }>({
+  const [loaded, setLoaded] = useState<{ n: number; draft?: ReportDraft; savedId: string | null; auto: boolean; sample?: SampleReport }>({
     n: 0,
     draft: linked?.draft,
     savedId: null,
     auto: !!linked,
+    sample: linked,
   });
   const [saved, setSaved] = useState<SavedReport[]>([]);
   const [staff, setStaff] = useState(false);
@@ -45,9 +46,9 @@ export function ReportLiteForm({ samples, openSample }: { samples: SampleReport[
       .catch(() => {});
   }, []);
 
-  function open(draft: ReportDraft, savedId: string | null = null) {
+  function open(draft: ReportDraft, savedId: string | null = null, sample?: SampleReport) {
     setKind(draft.kind);
-    setLoaded((l) => ({ n: l.n + 1, draft, savedId, auto: true }));
+    setLoaded((l) => ({ n: l.n + 1, draft, savedId, auto: true, sample }));
     setTimeout(() => document.getElementById("report-form")?.scrollIntoView({ behavior: "smooth" }), 50);
   }
 
@@ -89,7 +90,7 @@ export function ReportLiteForm({ samples, openSample }: { samples: SampleReport[
                   </div>
                   <p className="text-sm text-muted">{s.description}</p>
                   <div className="mt-auto pt-1">
-                    <Button size="sm" onClick={() => open(s.draft)}>
+                    <Button size="sm" onClick={() => open(s.draft, null, s)}>
                       Use this sample
                     </Button>
                   </div>
@@ -178,6 +179,7 @@ export function ReportLiteForm({ samples, openSample }: { samples: SampleReport[
           savedId={loaded.savedId}
           onSaved={onSaved}
           staff={staff}
+          sample={staff ? loaded.sample : undefined}
           autoPrepare={loaded.auto}
         />
       ) : (
@@ -187,6 +189,7 @@ export function ReportLiteForm({ samples, openSample }: { samples: SampleReport[
           savedId={loaded.savedId}
           onSaved={onSaved}
           staff={staff}
+          sample={staff ? loaded.sample : undefined}
           autoPrepare={loaded.auto}
         />
       )}
