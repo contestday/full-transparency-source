@@ -211,26 +211,31 @@ export async function pdfFromDoc(blocks: Block[]): Promise<Blob> {
         break;
       }
       case "key": {
-        const colW = width / 2;
-        let col = 0;
+        // Numbered places: one full-width line each. Colour keys (short): three across.
+        // Each row is as tall as its tallest item, so nothing overlaps.
+        const cols = b.items.some((k) => k.num !== undefined) ? 1 : 3;
+        const colW = width / cols;
+        const runs = (label: string): Run[] => {
+          const m = /^([^:]{1,120}): ([\s\S]+)$/.exec(label);
+          return m ? [{ text: `${m[1]}:`, bold: true }, ` ${m[2]}`] : [label];
+        };
         room(8);
-        for (const k of b.items) {
-          const x = MARGIN + col * colW;
-          const tone = TONES[k.tone ?? "navy"];
-          const h = runsHeight([k.label], 8.8, colW - 10);
-          if (col === 0) room(h + 1);
-          pdf.setFillColor(tone.dot);
-          pdf.circle(x + 2.6, y + 2.2, k.num !== undefined ? 2.6 : 1.6, "F");
-          if (k.num !== undefined) {
-            font(k.num > 9 ? 6.2 : 7.2, { bold: true, color: "#FFFFFF" });
-            pdf.text(String(k.num), x + 2.6, y + 3.1, { align: "center" });
-          }
-          writeRuns([k.label], 8.8, x + 7, y, colW - 10, {});
-          col += 1;
-          if (col === 2 || k === b.items[b.items.length - 1]) {
-            col = 0;
-            y += Math.max(h, 5) + 1;
-          }
+        for (let i = 0; i < b.items.length; i += cols) {
+          const row = b.items.slice(i, i + cols);
+          const h = Math.max(...row.map((k) => runsHeight(runs(k.label), 8.8, colW - 10)), 5);
+          room(h + 1.5);
+          row.forEach((k, c) => {
+            const x = MARGIN + c * colW;
+            const tone = TONES[k.tone ?? "navy"];
+            pdf.setFillColor(tone.dot);
+            pdf.circle(x + 2.6, y + 2.2, k.num !== undefined ? 2.6 : 1.6, "F");
+            if (k.num !== undefined) {
+              font(k.num > 9 ? 6.2 : 7.2, { bold: true, color: "#FFFFFF" });
+              pdf.text(String(k.num), x + 2.6, y + 3.1, { align: "center" });
+            }
+            writeRuns(runs(k.label), 8.8, x + 7, y, colW - 10, {});
+          });
+          y += h + 1.5;
         }
         y += 2;
         break;

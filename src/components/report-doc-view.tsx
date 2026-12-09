@@ -111,7 +111,7 @@ export function ReportDocView({ blocks }: { blocks: Block[] }) {
             );
           case "key":
             return (
-              <ul key={i} className="grid gap-x-4 gap-y-1 text-sm sm:grid-cols-2">
+              <ul key={i} className={`grid gap-x-4 gap-y-1 text-sm ${b.items.some((k) => k.num !== undefined) ? "" : "sm:grid-cols-3"}`}>
                 {b.items.map((k, j) => (
                   <li key={j} className="flex items-start gap-2">
                     <span

@@ -125,6 +125,10 @@ export function staysForPlace(all: StayRecord[], p: LitePlace): LiteStay[] {
 
 // ── The report ─────────────────────────────────────────────────────────────
 
+/** The area without the place name (the name is already next to it), e.g. "within 100 m". */
+export const areaShort = (p: Pick<LitePlace, "radius_m">) =>
+  p.radius_m === null ? "the whole place (its outline)" : `within ${p.radius_m >= 1000 ? `${p.radius_m / 1000} km` : `${p.radius_m} m`}`;
+
 export const areaText = (p: Pick<LitePlace, "radius_m" | "boundary" | "name">) =>
   p.radius_m === null ? `the whole of ${p.name} (its outline)` : `within ${p.radius_m >= 1000 ? `${p.radius_m / 1000} km` : `${p.radius_m} m`} of ${p.name}`;
 
@@ -425,7 +429,7 @@ export function reportLiteDoc(r: LiteReport, map?: string | null): Block[] {
       caption: "Numbered pins: the places chosen. Dashed line: the area searched. Dots: each stay in the report, coloured by closeness to its place's pin.",
     });
   blocks.push(
-    { t: "key", items: r.places.map((p, i) => ({ num: i + 1, label: `${p.name}: ${areaText(p)}, ${periodText(p)}` })) },
+    { t: "key", items: r.places.map((p, i) => ({ num: i + 1, label: `${p.name}: ${areaShort(p)}, ${periodText(p)}` })) },
     { t: "key", items: CLOSENESS_KEY },
     ...linesToBlocks(subjectLines(r.subject)),
   );
