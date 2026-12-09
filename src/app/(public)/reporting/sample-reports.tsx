@@ -18,7 +18,10 @@ export function SampleReports({ items }: { items: SampleReport[] }) {
           return (
             <li key={r.id}>
               <Card className="flex h-full flex-col gap-2">
-                <h3 className="font-semibold">{r.title}</h3>
+                <div>
+                  <h3 className="font-semibold">{r.title}</h3>
+                  {r.subtitle && <p className="text-sm">{r.subtitle}</p>}
+                </div>
                 {r.description && <p className="text-sm text-muted">{r.description}</p>}
                 <p className="text-xs text-muted">
                   {SAMPLE_REPORT_TYPES[r.ext].label}, {sampleSizeText(r.size_bytes)}

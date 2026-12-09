@@ -13,9 +13,11 @@ export const SAMPLE_REPORT_MAX = 12;
 export interface SampleReport {
   id: string;
   title: string;
+  /** Under the title (older uploads may have none). */
+  subtitle?: string;
   description: string;
   ext: SampleReportExt;
-  /** The file name people get when they download it. */
+  /** The file name people get when they download it: the title, as typed. */
   file_name: string;
   size_bytes: number;
   uploaded_at: string;

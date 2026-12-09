@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { ReportDownloads } from "@/components/report-downloads";
+import { TitleFields, titleProblem } from "./title-fields";
 import { Button, Card, cn, Field, Input, Notice, Textarea } from "@/components/ui";
 import { LITE_REASON_MAX, LITE_REASON_MIN, type ReportSubject } from "@/lib/report-lite";
 import {
@@ -35,6 +36,8 @@ export function JourneysReportForm() {
   const [from, setFrom] = useState(() => addDays(todayKey(), -(JOURNEY_MAX_DAYS - 1)));
   const [days, setDays] = useState(JOURNEY_MAX_DAYS);
   const [reason, setReason] = useState("");
+  const [title, setTitle] = useState("");
+  const [subtitle, setSubtitle] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [report, setReport] = useState<JourneyReport | null>(null);
@@ -44,6 +47,8 @@ export function JourneysReportForm() {
   async function prepare() {
     setError(null);
     if (!to) return setError("Choose the first day.");
+    const named = titleProblem(title, subtitle);
+    if (named) return setError(named);
     if (reason.trim().length < LITE_REASON_MIN) return setError("Say why you are reporting, in your own words.");
     setBusy(true);
     try {
@@ -61,6 +66,8 @@ export function JourneysReportForm() {
       if (!res.ok || !body.records) throw new Error(body.error ?? "Could not prepare the report. Please try again.");
       const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(journeyFingerprintInput({ from, to, records: body.records })));
       setReport({
+        title: title.trim(),
+        subtitle: subtitle.trim(),
         reason: reason.trim(),
         from,
         to,
@@ -131,8 +138,21 @@ export function JourneysReportForm() {
 
       <section className="space-y-3" aria-labelledby="j-why">
         <Step n={2} id="j-why">
-          Why
+          Title and why
         </Step>
+        <TitleFields
+          id="j"
+          title={title}
+          subtitle={subtitle}
+          onTitle={(v) => {
+            setTitle(v);
+            changed();
+          }}
+          onSubtitle={(v) => {
+            setSubtitle(v);
+            changed();
+          }}
+        />
         <Field
           label="Why you are making this report, in your own words"
           htmlFor="j-reason"
@@ -168,6 +188,10 @@ export function JourneysReportForm() {
           </h2>
           <Card className="space-y-4">
             <div>
+              <p className="text-lg font-bold">{report.title}</p>
+              {report.subtitle && <p className="text-muted">{report.subtitle}</p>}
+            </div>
+            <div>
               <p className="text-xs font-bold uppercase tracking-wide text-muted">Why this report is being made</p>
               <p className="whitespace-pre-line">{report.reason}</p>
             </div>
@@ -182,11 +206,17 @@ export function JourneysReportForm() {
           </Card>
           <div className="space-y-2">
             <ReportDownloads
-              title="Report"
+              title={report.title || "Report"}
+              fileTitle={report.title}
               base="journeys-report"
               text={() => journeyReportText(report)}
               html={() => journeyReportHtml(report)}
-              csv={{ label: "Every position (.csv)", base: `journeys-${report.from}-to-${report.to}`, text: () => journeyReportCsv(report) }}
+              csv={{
+                label: "Every position (.csv)",
+                base: `journeys-${report.from}-to-${report.to}`,
+                text: () => journeyReportCsv(report),
+                title: report.title && `${report.title} - every position`,
+              }}
             />
             <p className="text-xs text-muted">Nothing is sent anywhere by the site. You send the report yourself to whoever you choose.</p>
           </div>

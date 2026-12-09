@@ -6,7 +6,19 @@
 import { z } from "zod";
 import { durationText } from "@/lib/area-visits";
 import { fmtDate, fmtDateTime, fmtTime, londonDayKey } from "@/lib/format";
-import { dayText, esc, integrityLines, londonDayStartMs, PAGE_BREAK, sourceLines, subjectLines, totalText, type ReportSubject } from "@/lib/report-lite";
+import {
+  dayText,
+  esc,
+  integrityLines,
+  londonDayStartMs,
+  PAGE_BREAK,
+  sourceLines,
+  subjectLines,
+  titleHtml,
+  titleLines,
+  totalText,
+  type ReportSubject,
+} from "@/lib/report-lite";
 
 export const JOURNEY_MAX_DAYS = 7;
 /** No position for longer than this between two travel positions starts a new journey. */
@@ -124,6 +136,8 @@ export function journeyVia(points: JourneyRecord[]): string[] {
 }
 
 export interface JourneyReport {
+  title?: string;
+  subtitle?: string;
   reason: string;
   from: string;
   to: string;
@@ -223,7 +237,7 @@ const COVER =
 /** The finished journeys report as text (also used for the PDF and Word files). */
 export function journeyReportText(r: JourneyReport): string {
   const lines = [
-    "REPORT OF JOURNEYS AND STAYS",
+    ...titleLines(r, "Report of journeys and stays"),
     `Prepared: ${fmtDateTime(r.preparedAt)} (UK time)`,
     `Source: the published location record at ${r.site}`,
     "",
@@ -263,7 +277,11 @@ export function journeyReportText(r: JourneyReport): string {
 export function journeyReportHtml(r: JourneyReport): string {
   const top = journeyReportText(r).split(`\n${PAGE_BREAK}\n`)[0];
   const p = (l: string) => (l.trim() === "" ? "<p>&nbsp;</p>" : /^[A-Z0-9 ,:]+$/.test(l) ? `<p><b>${esc(l)}</b></p>` : `<p>${esc(l)}</p>`);
-  let html = top.split("\n").map(p).join("") + `<p style="page-break-before:always"><b>APPENDIX: EVERY RECORDED POSITION</b></p>`;
+  let html =
+    top
+      .split("\n")
+      .map((l, i) => (i === 0 ? titleHtml(l) : p(l)))
+      .join("") + `<p style="page-break-before:always"><b>APPENDIX: EVERY RECORDED POSITION</b></p>`;
   const byDay = new Map<string, JourneyRecord[]>();
   for (const x of r.records) byDay.set(londonDayKey(x.at), [...(byDay.get(londonDayKey(x.at)) ?? []), x]);
   const during = positionsDuringStays(r.records);

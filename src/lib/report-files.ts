@@ -1,5 +1,7 @@
 "use client";
 
+import { titleFileName } from "@/lib/file-name";
+
 /**
  * A finished report as a file the reporter keeps: Word (.doc), plain text
  * (.txt) or PDF. Made on their own device; nothing is sent anywhere.
@@ -17,7 +19,8 @@ const isHeading = (line: string) => {
   return /[A-Z]{2}/.test(head) && head === head.toUpperCase() && !head.includes(":");
 };
 
-function fileName(base: string, ext: string): string {
+function fileName(base: string, ext: string, title?: string): string {
+  if (title?.trim()) return titleFileName(title, ext);
   const day = new Date().toISOString().slice(0, 10);
   const safe =
     base
@@ -67,7 +70,20 @@ async function pdfBlob(text: string): Promise<Blob> {
   const lineH = 5;
   let y = margin;
   pdf.setFontSize(10.5);
-  for (const raw of text.split("\n")) {
+  const lines = text.split("\n");
+  for (const [index, raw] of lines.entries()) {
+    if (index === 0 && raw.trim()) {
+      // The report's title: larger, with room under it.
+      pdf.setFont("helvetica", "bold");
+      pdf.setFontSize(15);
+      for (const l of pdf.splitTextToSize(raw, width) as string[]) {
+        pdf.text(l, margin, y + 2);
+        y += 7;
+      }
+      pdf.setFontSize(10.5);
+      y += 1;
+      continue;
+    }
     if (raw === PAGE_BREAK) {
       if (y > margin) pdf.addPage();
       y = margin;
@@ -100,7 +116,10 @@ async function pdfBlob(text: string): Promise<Blob> {
  * Save the report. `html` (optional) is a richer body for the Word file,
  * such as the evidence pack's tables; the text is used otherwise.
  */
-export async function downloadReport(format: ReportFormat, opts: { title: string; base: string; text: string; html?: string }): Promise<void> {
+export async function downloadReport(
+  format: ReportFormat,
+  opts: { title: string; base: string; text: string; html?: string; /** The reporter's title: names the file as typed. */ fileTitle?: string },
+): Promise<void> {
   if (format === "txt")
     return save(
       new Blob(
@@ -115,13 +134,16 @@ export async function downloadReport(format: ReportFormat, opts: { title: string
           type: "text/plain;charset=utf-8",
         },
       ),
-      fileName(opts.base, "txt"),
+      fileName(opts.base, "txt", opts.fileTitle),
     );
-  if (format === "doc") return save(docBlob(opts.title, opts.text, opts.html), fileName(opts.base, "doc"));
-  return save(await pdfBlob(opts.text), fileName(opts.base, "pdf"));
+  if (format === "doc") return save(docBlob(opts.title, opts.text, opts.html), fileName(opts.base, "doc", opts.fileTitle));
+  return save(await pdfBlob(opts.text), fileName(opts.base, "pdf", opts.fileTitle));
 }
 
 /** Save a CSV file (opens in Excel or any spreadsheet). */
-export function downloadCsv(base: string, csv: string): void {
-  save(new Blob(["\ufeff", csv], { type: "text/csv;charset=utf-8" }), fileName(base, "csv").replace(/-\d{4}-\d{2}-\d{2}\.csv$/, ".csv"));
+export function downloadCsv(base: string, csv: string, title?: string): void {
+  save(
+    new Blob(["\ufeff", csv], { type: "text/csv;charset=utf-8" }),
+    title?.trim() ? titleFileName(title, "csv") : fileName(base, "csv").replace(/-\d{4}-\d{2}-\d{2}\.csv$/, ".csv"),
+  );
 }

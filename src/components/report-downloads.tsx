@@ -19,7 +19,10 @@ export function ReportDownloads({
   disabled,
   onDone,
   csv,
+  fileTitle,
 }: {
+  /** The reporter's title: names every file it saves, as typed. */
+  fileTitle?: string;
   title: string;
   base: string;
   text: () => string;
@@ -27,7 +30,7 @@ export function ReportDownloads({
   disabled?: boolean;
   onDone?: (format: ReportFormat) => void;
   /** A spreadsheet that goes with the report (every GPS reading), if any. */
-  csv?: { label: string; base: string; text: () => string } | null;
+  csv?: { label: string; base: string; text: () => string; title?: string } | null;
 }) {
   const [busy, setBusy] = useState<ReportFormat | null>(null);
   const [error, setError] = useState(false);
@@ -36,7 +39,7 @@ export function ReportDownloads({
     setBusy(f);
     setError(false);
     try {
-      await downloadReport(f, { title, base, text: text(), html: html?.() });
+      await downloadReport(f, { title, base, text: text(), html: html?.(), fileTitle });
       onDone?.(f);
     } catch {
       setError(true);
@@ -60,7 +63,7 @@ export function ReportDownloads({
             variant="secondary"
             disabled={disabled || busy !== null}
             onClick={() => {
-              downloadCsv(csv.base, csv.text());
+              downloadCsv(csv.base, csv.text(), csv.title);
               onDone?.("txt");
             }}
           >

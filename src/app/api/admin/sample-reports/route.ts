@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { requireRole } from "@/lib/auth";
+import { titleFileName } from "@/lib/file-name";
 import { handle, HttpError, json, parseJson } from "@/lib/http";
 import { auditStaff } from "@/lib/audit";
 import { createServiceClient } from "@/lib/supabase/server";
@@ -17,7 +18,7 @@ export const GET = handle(async () => {
 
 const text = (max: number) => z.string().trim().max(max);
 
-/** Upload one file (multipart: file, title, description). */
+/** Upload one file (multipart: file, title, subtitle, description). */
 export const POST = handle(async (request: Request) => {
   const { user, supabase } = await requireRole(["admin"]);
   if (!(request.headers.get("content-type") ?? "").includes("multipart/form-data")) throw new HttpError(415, "Expected a file upload");
@@ -28,7 +29,12 @@ export const POST = handle(async (request: Request) => {
   const title = text(120)
     .min(1, "Give it a title")
     .parse(form.get("title") ?? "");
-  const description = text(400).parse(form.get("description") ?? "");
+  const subtitle = text(200)
+    .min(1, "Give it a subtitle")
+    .parse(form.get("subtitle") ?? "");
+  const description = text(400)
+    .min(1, "Give it a description")
+    .parse(form.get("description") ?? "");
   const bytes = new Uint8Array(await file.arrayBuffer());
   const ext = sampleFileType(file.name, bytes);
   if (!ext) throw new HttpError(415, "The file must be a PDF, Word (.doc), text (.txt) or CSV file");
@@ -41,33 +47,43 @@ export const POST = handle(async (request: Request) => {
     .upload(`${id}.${ext}`, bytes, { contentType: SAMPLE_REPORT_TYPES[ext].mime.split(";")[0], upsert: false });
   if (error) throw new HttpError(500, "Could not store the file");
 
-  const base =
-    file.name
-      .replace(/\.[^.]*$/, "")
-      .replace(/[^A-Za-z0-9]+/g, "-")
-      .replace(/^-|-$/g, "")
-      .toLowerCase() || "sample-report";
-  const item: SampleReport = { id, title, description, ext, file_name: `${base}.${ext}`, size_bytes: file.size, uploaded_at: new Date().toISOString() };
+  const item: SampleReport = {
+    id,
+    title,
+    subtitle,
+    description,
+    ext,
+    file_name: titleFileName(title, ext, "sample-report"),
+    size_bytes: file.size,
+    uploaded_at: new Date().toISOString(),
+  };
   await saveSampleReports([...items, item]);
   await auditStaff(supabase, user.id, { action: "sample_report.uploaded", resourceType: "sample_report", resourceId: id, metadata: { title } });
   return json({ items: [...items, item] }, { status: 201 });
 });
 
-/** Change titles and descriptions, or the order (the full list of ids). */
+/** Change titles, subtitles and descriptions, or the order (the full list of ids). */
 export const PATCH = handle(async (request: Request) => {
   const { user, supabase } = await requireRole(["admin"]);
   const body = await parseJson(
     request,
     z.object({
       order: z.array(z.string()).optional(),
-      item: z.object({ id: z.string(), title: text(120).min(1, "Give it a title"), description: text(400) }).optional(),
+      item: z
+        .object({
+          id: z.string(),
+          title: text(120).min(1, "Give it a title"),
+          subtitle: text(200).min(1, "Give it a subtitle"),
+          description: text(400).min(1, "Give it a description"),
+        })
+        .optional(),
     }),
   );
   let items = await listSampleReports();
   if (body.item) {
-    const { id, title, description } = body.item;
+    const { id, title, subtitle, description } = body.item;
     if (!items.some((i) => i.id === id)) throw new HttpError(404, "Not found");
-    items = items.map((i) => (i.id === id ? { ...i, title, description } : i));
+    items = items.map((i) => (i.id === id ? { ...i, title, subtitle, description, file_name: titleFileName(title, i.ext, "sample-report") } : i));
   }
   if (body.order) {
     const byId = new Map(items.map((i) => [i.id, i]));

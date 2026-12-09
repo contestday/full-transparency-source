@@ -9,6 +9,7 @@ import { SAMPLE_REPORT_MAX, SAMPLE_REPORT_TYPES, sampleSizeText, type SampleRepo
 export function SampleReportsSettings({ initial }: { initial: SampleReport[] }) {
   const [items, setItems] = useState(initial);
   const [title, setTitle] = useState("");
+  const [subtitle, setSubtitle] = useState("");
   const [description, setDescription] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [editing, setEditing] = useState<SampleReport | null>(null);
@@ -33,13 +34,17 @@ export function SampleReportsSettings({ initial }: { initial: SampleReport[] }) 
   async function upload() {
     if (!file) return setError("Choose a file");
     if (!title.trim()) return setError("Give it a title");
+    if (!subtitle.trim()) return setError("Give it a subtitle");
+    if (!description.trim()) return setError("Give it a description");
     const form = new FormData();
     form.set("file", file);
     form.set("title", title);
+    form.set("subtitle", subtitle);
     form.set("description", description);
     const ok = await run(() => api("/api/admin/sample-reports", { method: "POST", body: form }));
     if (ok) {
       setTitle("");
+      setSubtitle("");
       setDescription("");
       setFile(null);
       if (fileInput.current) fileInput.current.value = "";
@@ -71,7 +76,15 @@ export function SampleReportsSettings({ initial }: { initial: SampleReport[] }) 
                   <Field label="Title" htmlFor="sr-edit-title">
                     <Input id="sr-edit-title" value={editing.title} maxLength={120} onChange={(e) => setEditing({ ...editing, title: e.target.value })} />
                   </Field>
-                  <Field label="Description (optional)" htmlFor="sr-edit-desc">
+                  <Field label="Subtitle" htmlFor="sr-edit-subtitle">
+                    <Input
+                      id="sr-edit-subtitle"
+                      value={editing.subtitle ?? ""}
+                      maxLength={200}
+                      onChange={(e) => setEditing({ ...editing, subtitle: e.target.value })}
+                    />
+                  </Field>
+                  <Field label="Description" htmlFor="sr-edit-desc">
                     <Textarea
                       id="sr-edit-desc"
                       rows={2}
@@ -84,8 +97,8 @@ export function SampleReportsSettings({ initial }: { initial: SampleReport[] }) 
                     <Button
                       disabled={busy}
                       onClick={async () => {
-                        const { id, title, description } = editing;
-                        if (await run(() => api("/api/admin/sample-reports", { method: "PATCH", json: { item: { id, title, description } } })))
+                        const { id, title, subtitle = "", description } = editing;
+                        if (await run(() => api("/api/admin/sample-reports", { method: "PATCH", json: { item: { id, title, subtitle, description } } })))
                           setEditing(null);
                       }}
                     >
@@ -100,6 +113,7 @@ export function SampleReportsSettings({ initial }: { initial: SampleReport[] }) 
                 <>
                   <div>
                     <p className="font-medium">{r.title}</p>
+                    {r.subtitle && <p className="text-sm">{r.subtitle}</p>}
                     {r.description && <p className="text-sm text-muted">{r.description}</p>}
                     <p className="text-xs text-muted">
                       {SAMPLE_REPORT_TYPES[r.ext].label}, {sampleSizeText(r.size_bytes)}, {r.file_name}
@@ -154,7 +168,7 @@ export function SampleReportsSettings({ initial }: { initial: SampleReport[] }) 
               className="block text-sm"
             />
           </Field>
-          <Field label="Title" htmlFor="sr-title">
+          <Field label="Title" htmlFor="sr-title" hint="The downloaded file is named after it.">
             <Input
               id="sr-title"
               value={title}
@@ -163,7 +177,16 @@ export function SampleReportsSettings({ initial }: { initial: SampleReport[] }) 
               onChange={(e) => setTitle(e.target.value)}
             />
           </Field>
-          <Field label="Description (optional)" htmlFor="sr-desc">
+          <Field label="Subtitle" htmlFor="sr-subtitle">
+            <Input
+              id="sr-subtitle"
+              value={subtitle}
+              maxLength={200}
+              placeholder="For example: The Rising Sun, 9 November to 8 December"
+              onChange={(e) => setSubtitle(e.target.value)}
+            />
+          </Field>
+          <Field label="Description" htmlFor="sr-desc">
             <Textarea
               id="sr-desc"
               rows={2}

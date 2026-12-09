@@ -16,6 +16,8 @@ export const LITE_MAX_PLACES = 10;
 export const LITE_MAX_STAYS_PER_PLACE = 3000;
 export const LITE_REASON_MIN = 10;
 export const LITE_REASON_MAX = 5000;
+export const LITE_TITLE_MAX = 120;
+export const LITE_SUBTITLE_MAX = 200;
 
 /** Area choices around a point. */
 export const LITE_RADII = [
@@ -151,6 +153,9 @@ export interface ReportSubject {
 }
 
 export interface LiteReport {
+  /** The reporter's title and subtitle: the top of the report; the title names the file. */
+  title?: string;
+  subtitle?: string;
   /** The reporter's words about the whole report (may be empty when each place has its own). */
   reason: string;
   places: LitePlace[];
@@ -272,11 +277,22 @@ export function integrityLines(r: { fingerprint?: string }, cover: string = STAY
   ];
 }
 
+/**
+ * The top of a report: the reporter's title (in capitals) and subtitle, then
+ * what kind of report it is. Without a title, the kind is the heading.
+ */
+export function titleLines(r: { title?: string; subtitle?: string }, kind: string): string[] {
+  const title = r.title?.trim();
+  if (!title) return [kind.toUpperCase()];
+  const subtitle = r.subtitle?.trim();
+  return [title.toUpperCase(), ...(subtitle ? [subtitle] : []), kind];
+}
+
 /** The finished report as text (also used for the PDF and Word files). */
 export function reportLiteText(r: LiteReport): string {
   const count = r.stays.reduce((n, l) => n + l.length, 0);
   const lines = [
-    "REPORT OF RECORDED STAYS",
+    ...titleLines(r, "Report of recorded stays"),
     `Prepared: ${fmtDateTime(r.preparedAt)} (UK time)`,
     `Source: the published location record at ${r.site}`,
     "",
@@ -308,12 +324,19 @@ export function reportLiteText(r: LiteReport): string {
 
 export const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
+/** The report's first line, large and bold in the Word file. */
+export const titleHtml = (l: string) => `<p style="font-size:16pt"><b>${esc(l)}</b></p>`;
+
 /** The Word body: the same report, with the appendix as tables on a new page. */
 export function reportLiteHtml(r: LiteReport): string {
   const text = reportLiteText(r);
   const top = text.split(`\n${PAGE_BREAK}\n`)[0];
   const p = (l: string) => (l.trim() === "" ? "<p>&nbsp;</p>" : /^[A-Z ,:]+$/.test(l) ? `<p><b>${esc(l)}</b></p>` : `<p>${esc(l)}</p>`);
-  let html = top.split("\n").map(p).join("") + `<p style="page-break-before:always"><b>APPENDIX: EVERY STAY</b></p>`;
+  let html =
+    top
+      .split("\n")
+      .map((l, i) => (i === 0 ? titleHtml(l) : p(l)))
+      .join("") + `<p style="page-break-before:always"><b>APPENDIX: EVERY STAY</b></p>`;
   r.places.forEach((pl, i) => {
     html += `<p>&nbsp;</p><p><b>${i + 1}. ${esc(pl.name)}</b> (${esc(areaText(pl))}, ${esc(periodText(pl))})</p>`;
     if (placeNote(pl)) html += `<p><i>Reporter's words: ${esc(placeNote(pl))}</i></p>`;

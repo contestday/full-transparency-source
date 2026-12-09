@@ -30,6 +30,7 @@ import {
 import { durationText } from "@/lib/area-visits";
 import { fmtDateTime } from "@/lib/format";
 import { JourneysReportForm } from "./journeys-form";
+import { TitleFields, titleProblem } from "./title-fields";
 import { JOURNEY_MAX_DAYS } from "@/lib/report-journeys";
 
 const COLOURS = ["#245AD6", "#C62828", "#007B60", "#7E22CE", "#B45309", "#0E7490", "#BE185D", "#4D7C0F", "#1E3A8A", "#9A3412"];
@@ -134,6 +135,8 @@ function StaysReportForm() {
   const [places, setPlaces] = useState<LitePlace[]>([]);
   const [adding, setAdding] = useState(true);
   const [reason, setReason] = useState("");
+  const [title, setTitle] = useState("");
+  const [subtitle, setSubtitle] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [report, setReport] = useState<LiteReport | null>(null);
@@ -151,6 +154,8 @@ function StaysReportForm() {
   async function prepare() {
     setError(null);
     if (!places.length) return setError("Add at least one place.");
+    const named = titleProblem(title, subtitle);
+    if (named) return setError(named);
     if (!hasReason(reason, places)) return setError("Say why you are reporting: for each place, or for the report as a whole.");
     setBusy(true);
     try {
@@ -164,6 +169,8 @@ function StaysReportForm() {
       const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(liteFingerprintInput({ places, stays: body.stays })));
       const fingerprint = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
       setReport({
+        title: title.trim(),
+        subtitle: subtitle.trim(),
         reason: reason.trim(),
         places,
         stays: body.stays,
@@ -263,6 +270,19 @@ function StaysReportForm() {
         <h2 id="lite-why" className="flex items-center gap-2 text-xl font-bold">
           <span className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-navy text-sm text-white">2</span> The report as a whole
         </h2>
+        <TitleFields
+          id="lite"
+          title={title}
+          subtitle={subtitle}
+          onTitle={(v) => {
+            setTitle(v);
+            changed();
+          }}
+          onSubtitle={(v) => {
+            setSubtitle(v);
+            changed();
+          }}
+        />
         <Field
           label="Anything about the whole report, in your own words (optional if you've written about each place)"
           htmlFor="lite-reason"
@@ -297,6 +317,10 @@ function StaysReportForm() {
             Your report
           </h2>
           <Card className="space-y-4">
+            <div>
+              <p className="text-lg font-bold">{report.title}</p>
+              {report.subtitle && <p className="text-muted">{report.subtitle}</p>}
+            </div>
             {report.reason && (
               <div>
                 <p className="text-xs font-bold uppercase tracking-wide text-muted">Why this report is being made</p>
@@ -319,11 +343,17 @@ function StaysReportForm() {
           </Card>
           <div className="space-y-2">
             <ReportDownloads
-              title="Report"
+              title={report.title || "Report"}
+              fileTitle={report.title}
               base="report"
               text={() => reportLiteText(report)}
               html={() => reportLiteHtml(report)}
-              csv={{ label: "Every stay (.csv)", base: `report-${day}-stays`, text: () => reportLiteCsv(report) }}
+              csv={{
+                label: "Every stay (.csv)",
+                base: `report-${day}-stays`,
+                text: () => reportLiteCsv(report),
+                title: report.title && `${report.title} - every stay`,
+              }}
             />
             <p className="text-xs text-muted">Nothing is sent anywhere by the site. You send the report yourself to whoever you choose.</p>
           </div>
