@@ -71,13 +71,17 @@ export function ReportLiteForm({ samples, openSample }: { samples: SampleReport[
     <div className="space-y-8">
       {samples.length > 0 && (
         <section className="space-y-3" aria-labelledby="samples">
-          <div>
+          <div className="space-y-2">
             <h2 id="samples" className="text-xl font-bold">
               Start from a sample report
             </h2>
             <p className="text-sm text-muted">
               Open one to see it made from the record, then add your own words, change anything, and download it as your report.
             </p>
+            <Notice tone="blue">
+              You can review, change, save and download any sample as your own report. Your changes don&apos;t alter the sample: to come back to your version
+              later, save it in your browser or download the report file.
+            </Notice>
           </div>
           <ul className="grid gap-3 sm:grid-cols-2">
             {samples.map((s) => (
