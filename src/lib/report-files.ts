@@ -1,6 +1,8 @@
 "use client";
 
 import { titleFileName } from "@/lib/file-name";
+import { docToHtml, type Block } from "@/lib/report-doc";
+import { pdfFromDoc } from "@/lib/report-pdf";
 
 /**
  * A finished report as a file the reporter keeps: Word (.doc), plain text
@@ -118,7 +120,16 @@ async function pdfBlob(text: string): Promise<Blob> {
  */
 export async function downloadReport(
   format: ReportFormat,
-  opts: { title: string; base: string; text: string; html?: string; /** The reporter's title: names the file as typed. */ fileTitle?: string },
+  opts: {
+    title: string;
+    base: string;
+    text: string;
+    html?: string;
+    /** The reporter's title: names the file as typed. */
+    fileTitle?: string;
+    /** The styled report (tables, colours, map) for the PDF and Word files. */
+    blocks?: Block[];
+  },
 ): Promise<void> {
   if (format === "txt")
     return save(
@@ -136,8 +147,9 @@ export async function downloadReport(
       ),
       fileName(opts.base, "txt", opts.fileTitle),
     );
-  if (format === "doc") return save(docBlob(opts.title, opts.text, opts.html), fileName(opts.base, "doc", opts.fileTitle));
-  return save(await pdfBlob(opts.text), fileName(opts.base, "pdf", opts.fileTitle));
+  if (format === "doc")
+    return save(docBlob(opts.title, opts.text, opts.blocks ? docToHtml(opts.blocks) : opts.html), fileName(opts.base, "doc", opts.fileTitle));
+  return save(opts.blocks ? await pdfFromDoc(opts.blocks) : await pdfBlob(opts.text), fileName(opts.base, "pdf", opts.fileTitle));
 }
 
 /** Save a CSV file (opens in Excel or any spreadsheet). */

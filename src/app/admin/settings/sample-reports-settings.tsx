@@ -1,21 +1,16 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { Button, Card, Field, Input, Notice, Textarea } from "@/components/ui";
 import { api } from "@/lib/client-api";
-import { SAMPLE_REPORT_MAX, SAMPLE_REPORT_TYPES, sampleSizeText, type SampleReport } from "@/lib/sample-report-types";
+import { SAMPLE_DESCRIPTION_MAX, SAMPLE_REPORT_MAX, SAMPLE_SUBTITLE_MAX, SAMPLE_TITLE_MAX, type SampleReport } from "@/lib/sample-report-types";
 
-/** Sample reports: files made with Make a report, uploaded here for anyone to download from that page. */
+/** Sample reports: set-ups anyone can open in Make a report, add their own words to and download. */
 export function SampleReportsSettings({ initial }: { initial: SampleReport[] }) {
   const [items, setItems] = useState(initial);
-  const [title, setTitle] = useState("");
-  const [subtitle, setSubtitle] = useState("");
-  const [description, setDescription] = useState("");
-  const [file, setFile] = useState<File | null>(null);
   const [editing, setEditing] = useState<SampleReport | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const fileInput = useRef<HTMLInputElement>(null);
 
   async function run(fn: () => Promise<{ items: SampleReport[] }>) {
     setBusy(true);
@@ -31,26 +26,6 @@ export function SampleReportsSettings({ initial }: { initial: SampleReport[] }) 
     }
   }
 
-  async function upload() {
-    if (!file) return setError("Choose a file");
-    if (!title.trim()) return setError("Give it a title");
-    if (!subtitle.trim()) return setError("Give it a subtitle");
-    if (!description.trim()) return setError("Give it a description");
-    const form = new FormData();
-    form.set("file", file);
-    form.set("title", title);
-    form.set("subtitle", subtitle);
-    form.set("description", description);
-    const ok = await run(() => api("/api/admin/sample-reports", { method: "POST", body: form }));
-    if (ok) {
-      setTitle("");
-      setSubtitle("");
-      setDescription("");
-      setFile(null);
-      if (fileInput.current) fileInput.current.value = "";
-    }
-  }
-
   const move = (i: number, by: number) => {
     const ids = items.map((x) => x.id);
     [ids[i], ids[i + by]] = [ids[i + by], ids[i]];
@@ -62,11 +37,15 @@ export function SampleReportsSettings({ initial }: { initial: SampleReport[] }) 
       <div>
         <h2 className="text-lg font-semibold">Sample reports</h2>
         <p className="text-sm text-muted">
-          Make a report on the Make a report page, download it, then upload it here. Anyone can view or download these from that page. Search engines are not
-          sent to them. PDF, Word (.doc), text or CSV, up to 4 MB each, at most {SAMPLE_REPORT_MAX}.
+          To add one: make a report on{" "}
+          <a href="/reporting" className="font-semibold text-accent hover:underline">
+            Make a report
+          </a>{" "}
+          while signed in, then press &quot;Save as a sample report&quot; under it. Its places, areas, dates and title are saved, not your words. Anyone can
+          open it there, add their own words and download it, made from the record as it is then. At most {SAMPLE_REPORT_MAX}.
         </p>
       </div>
-
+      {!items.length && <p className="text-sm text-muted">No sample reports yet.</p>}
       {items.length > 0 && (
         <ul className="divide-y divide-slate-200 rounded border border-slate-200">
           {items.map((r, i) => (
@@ -74,13 +53,18 @@ export function SampleReportsSettings({ initial }: { initial: SampleReport[] }) 
               {editing?.id === r.id ? (
                 <div className="space-y-2">
                   <Field label="Title" htmlFor="sr-edit-title">
-                    <Input id="sr-edit-title" value={editing.title} maxLength={120} onChange={(e) => setEditing({ ...editing, title: e.target.value })} />
+                    <Input
+                      id="sr-edit-title"
+                      value={editing.title}
+                      maxLength={SAMPLE_TITLE_MAX}
+                      onChange={(e) => setEditing({ ...editing, title: e.target.value })}
+                    />
                   </Field>
                   <Field label="Subtitle" htmlFor="sr-edit-subtitle">
                     <Input
                       id="sr-edit-subtitle"
-                      value={editing.subtitle ?? ""}
-                      maxLength={200}
+                      value={editing.subtitle}
+                      maxLength={SAMPLE_SUBTITLE_MAX}
                       onChange={(e) => setEditing({ ...editing, subtitle: e.target.value })}
                     />
                   </Field>
@@ -89,7 +73,7 @@ export function SampleReportsSettings({ initial }: { initial: SampleReport[] }) 
                       id="sr-edit-desc"
                       rows={2}
                       value={editing.description}
-                      maxLength={400}
+                      maxLength={SAMPLE_DESCRIPTION_MAX}
                       onChange={(e) => setEditing({ ...editing, description: e.target.value })}
                     />
                   </Field>
@@ -97,7 +81,7 @@ export function SampleReportsSettings({ initial }: { initial: SampleReport[] }) 
                     <Button
                       disabled={busy}
                       onClick={async () => {
-                        const { id, title, subtitle = "", description } = editing;
+                        const { id, title, subtitle, description } = editing;
                         if (await run(() => api("/api/admin/sample-reports", { method: "PATCH", json: { item: { id, title, subtitle, description } } })))
                           setEditing(null);
                       }}
@@ -113,20 +97,22 @@ export function SampleReportsSettings({ initial }: { initial: SampleReport[] }) 
                 <>
                   <div>
                     <p className="font-medium">{r.title}</p>
-                    {r.subtitle && <p className="text-sm">{r.subtitle}</p>}
-                    {r.description && <p className="text-sm text-muted">{r.description}</p>}
+                    <p className="text-sm">{r.subtitle}</p>
+                    <p className="text-sm text-muted">{r.description}</p>
                     <p className="text-xs text-muted">
-                      {SAMPLE_REPORT_TYPES[r.ext].label}, {sampleSizeText(r.size_bytes)}, {r.file_name}
+                      {r.draft.kind === "stays"
+                        ? `Stays: ${r.draft.places.map((p) => p.name).join(", ")}`
+                        : `Journeys: ${r.draft.days} ${r.draft.days === 1 ? "day" : "days"} from ${r.draft.from}`}
                     </p>
                   </div>
                   <div className="flex flex-wrap gap-2">
                     <a
                       className="rounded border border-slate-300 px-2.5 py-1 text-sm hover:bg-slate-50"
-                      href={`/api/public/sample-reports/${r.id}`}
+                      href={`/reporting?sample=${encodeURIComponent(r.id)}`}
                       target="_blank"
                       rel="noreferrer"
                     >
-                      View
+                      Open
                     </a>
                     <Button variant="secondary" disabled={busy} onClick={() => setEditing(r)}>
                       Edit
@@ -141,7 +127,7 @@ export function SampleReportsSettings({ initial }: { initial: SampleReport[] }) 
                       variant="secondary"
                       disabled={busy}
                       onClick={() => {
-                        if (confirm(`Remove "${r.title}"? The file is deleted and can't be got back.`))
+                        if (confirm(`Remove the sample "${r.title}"?`))
                           void run(() => api(`/api/admin/sample-reports?id=${encodeURIComponent(r.id)}`, { method: "DELETE" }));
                       }}
                     >
@@ -153,53 +139,6 @@ export function SampleReportsSettings({ initial }: { initial: SampleReport[] }) 
             </li>
           ))}
         </ul>
-      )}
-
-      {items.length < SAMPLE_REPORT_MAX && (
-        <div className="space-y-3 rounded border border-dashed border-slate-300 p-3">
-          <h3 className="font-medium">Upload a sample report</h3>
-          <Field label="File" htmlFor="sr-file">
-            <input
-              id="sr-file"
-              ref={fileInput}
-              type="file"
-              accept=".pdf,.doc,.txt,.csv"
-              onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-              className="block text-sm"
-            />
-          </Field>
-          <Field label="Title" htmlFor="sr-title" hint="The downloaded file is named after it.">
-            <Input
-              id="sr-title"
-              value={title}
-              maxLength={120}
-              placeholder="For example: Stays at one place for a month"
-              onChange={(e) => setTitle(e.target.value)}
-            />
-          </Field>
-          <Field label="Subtitle" htmlFor="sr-subtitle">
-            <Input
-              id="sr-subtitle"
-              value={subtitle}
-              maxLength={200}
-              placeholder="For example: The Rising Sun, 9 November to 8 December"
-              onChange={(e) => setSubtitle(e.target.value)}
-            />
-          </Field>
-          <Field label="Description" htmlFor="sr-desc">
-            <Textarea
-              id="sr-desc"
-              rows={2}
-              value={description}
-              maxLength={400}
-              placeholder="What it shows: the places, dates or days"
-              onChange={(e) => setDescription(e.target.value)}
-            />
-          </Field>
-          <Button disabled={busy} onClick={upload}>
-            {busy ? "Uploading…" : "Upload"}
-          </Button>
-        </div>
       )}
       {error && <Notice tone="red">{error}</Notice>}
     </Card>

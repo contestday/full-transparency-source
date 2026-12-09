@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Button } from "@/components/ui";
 import { downloadCsv, downloadReport, type ReportFormat } from "@/lib/report-files";
+import type { Block } from "@/lib/report-doc";
 
 const FORMATS: { f: ReportFormat; label: string }[] = [
   { f: "pdf", label: "PDF" },
@@ -20,7 +21,13 @@ export function ReportDownloads({
   onDone,
   csv,
   fileTitle,
+  doc,
+  blocked,
 }: {
+  /** The styled report for the PDF and Word files (may draw the map first). */
+  doc?: () => Promise<Block[]>;
+  /** Why downloading isn't possible yet, if it isn't. */
+  blocked?: string | null;
   /** The reporter's title: names every file it saves, as typed. */
   fileTitle?: string;
   title: string;
@@ -39,7 +46,8 @@ export function ReportDownloads({
     setBusy(f);
     setError(false);
     try {
-      await downloadReport(f, { title, base, text: text(), html: html?.(), fileTitle });
+      const blocks = doc && f !== "txt" ? await doc() : undefined;
+      await downloadReport(f, { title, base, text: text(), html: html?.(), fileTitle, blocks });
       onDone?.(f);
     } catch {
       setError(true);
@@ -51,9 +59,10 @@ export function ReportDownloads({
   return (
     <div className="space-y-1">
       <p className="text-sm font-semibold">Download your report</p>
+      {blocked && <p className="text-sm text-amber-800">{blocked}</p>}
       <div className="flex flex-wrap gap-2">
         {FORMATS.map(({ f, label }) => (
-          <Button key={f} type="button" variant="secondary" disabled={disabled || busy !== null} onClick={() => go(f)}>
+          <Button key={f} type="button" variant="secondary" disabled={disabled || !!blocked || busy !== null} onClick={() => go(f)}>
             {busy === f ? "Making…" : label}
           </Button>
         ))}
@@ -61,7 +70,7 @@ export function ReportDownloads({
           <Button
             type="button"
             variant="secondary"
-            disabled={disabled || busy !== null}
+            disabled={disabled || !!blocked || busy !== null}
             onClick={() => {
               downloadCsv(csv.base, csv.text(), csv.title);
               onDone?.("txt");

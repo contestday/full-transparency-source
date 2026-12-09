@@ -4,21 +4,11 @@
 // for more than a week is too intrusive to print.
 
 import { z } from "zod";
+import { docToHtml, linesToBlocks, type Block, type Cell } from "@/lib/report-doc";
+import { MAP_ASPECT } from "@/lib/report-map-aspect";
 import { durationText } from "@/lib/area-visits";
 import { fmtDate, fmtDateTime, fmtTime, londonDayKey } from "@/lib/format";
-import {
-  dayText,
-  esc,
-  integrityLines,
-  londonDayStartMs,
-  PAGE_BREAK,
-  sourceLines,
-  subjectLines,
-  titleHtml,
-  titleLines,
-  totalText,
-  type ReportSubject,
-} from "@/lib/report-lite";
+import { dayText, integrityLines, londonDayStartMs, PAGE_BREAK, sourceLines, subjectLines, titleLines, totalText, type ReportSubject } from "@/lib/report-lite";
 
 export const JOURNEY_MAX_DAYS = 7;
 /** No position for longer than this between two travel positions starts a new journey. */
@@ -148,11 +138,29 @@ export interface JourneyReport {
   fingerprint?: string;
   /** Travel positions are published at most this often (minutes). */
   intervalMinutes?: number;
+  /** Records the reporter left out (recordKey); listed separately at the end. */
+  excluded?: string[];
 }
 
-/** What the fingerprint covers: the dates and every record listed. */
-export function journeyFingerprintInput(r: Pick<JourneyReport, "from" | "to" | "records">): string {
-  return JSON.stringify({ from: r.from, to: r.to, records: r.records.map((x) => [x.kind, x.at, x.until, x.place, x.lat, x.lng, x.cell_m]) });
+/** A record's key, for leaving it out. */
+export const recordKey = (x: Pick<JourneyRecord, "kind" | "at">) => `${x.kind}|${x.at}`;
+/** The records in the report (not left out). */
+export const journeyIncluded = (r: Pick<JourneyReport, "records" | "excluded">) =>
+  r.excluded?.length ? r.records.filter((x) => !r.excluded!.includes(recordKey(x))) : r.records;
+/** The records the reporter left out. */
+export const journeyLeftOut = (r: Pick<JourneyReport, "records" | "excluded">) =>
+  r.excluded?.length ? r.records.filter((x) => r.excluded!.includes(recordKey(x))) : [];
+/** The report with only the records it includes. */
+const shown = <T extends Pick<JourneyReport, "records" | "excluded">>(r: T): T => ({ ...r, records: journeyIncluded(r) });
+
+/** What the fingerprint covers: the dates, every record found, and any the reporter left out. */
+export function journeyFingerprintInput(r: Pick<JourneyReport, "from" | "to" | "records" | "excluded">): string {
+  return JSON.stringify({
+    from: r.from,
+    to: r.to,
+    records: r.records.map((x) => [x.kind, x.at, x.until, x.place, x.lat, x.lng, x.cell_m]),
+    ...(r.excluded?.length ? { left_out: [...r.excluded].sort() } : {}),
+  });
 }
 
 const shortPos = (r: JourneyRecord) => `${r.lat.toFixed(4)}, ${r.lng.toFixed(4)}`;
@@ -181,7 +189,8 @@ export const journeyPeriodText = (r: Pick<JourneyReport, "from" | "to">) => {
 };
 
 /** The summary, as lines. */
-export function journeySummary(r: JourneyReport): string[] {
+export function journeySummary(all: JourneyReport): string[] {
+  const r = shown(all);
   const t = journeyTimeline(r.records);
   const stays = t.filter((e) => e.type === "stay");
   const journeys = t.filter((e) => e.type === "journey");
@@ -198,7 +207,8 @@ export function journeySummary(r: JourneyReport): string[] {
 }
 
 /** One line per stay or journey, grouped by day. */
-export function journeyDayLines(r: JourneyReport): { day: string; lines: string[] }[] {
+export function journeyDayLines(all: JourneyReport): { day: string; lines: string[] }[] {
+  const r = shown(all);
   const days: { day: string; lines: string[] }[] = [];
   for (const e of journeyTimeline(r.records)) {
     const k = londonDayKey(e.from);
@@ -235,7 +245,9 @@ const COVER =
   "  It covers the chosen dates and every stay and position listed. Making the same report again gives the same fingerprint unless the record has changed; any change to what is listed gives a different one.";
 
 /** The finished journeys report as text (also used for the PDF and Word files). */
-export function journeyReportText(r: JourneyReport): string {
+export function journeyReportText(all: JourneyReport): string {
+  const r = shown(all);
+  const leftOut = journeyLeftOut(all);
   const lines = [
     ...titleLines(r, "Report of journeys and stays"),
     `Prepared: ${fmtDateTime(r.preparedAt)} (UK time)`,
@@ -246,13 +258,14 @@ export function journeyReportText(r: JourneyReport): string {
     "SUMMARY",
     ...journeySummary(r),
     "Every position is listed in the appendix.",
+    ...(leftOut.length ? [leftOutText(leftOut.length)] : []),
     "",
     "DAY BY DAY",
   ];
   const days = journeyDayLines(r);
   if (!days.length) lines.push("Nothing recorded on these dates.");
   for (const d of days) lines.push("", dayHeading(d.day), ...d.lines);
-  lines.push("", ...scopeLines(r), ...sourceLines(r.subject, METHOD), ...integrityLines(r, COVER), PAGE_BREAK, "APPENDIX: EVERY RECORDED POSITION");
+  lines.push("", ...scopeLines(r), ...sourceLines(r.subject, METHOD), ...integrityLines(all, COVER), PAGE_BREAK, "APPENDIX: EVERY RECORDED POSITION");
   const during = positionsDuringStays(r.records);
   let n = 0;
   let current = "";
@@ -270,39 +283,243 @@ export function journeyReportText(r: JourneyReport): string {
     );
   }
   if (!r.records.length) lines.push("", "Nothing recorded on these dates.");
+  if (leftOut.length) {
+    lines.push(
+      "",
+      "LEFT OUT BY THE REPORTER",
+      "These records are in the record for the chosen dates, but the reporter chose to leave them out of the report above.",
+    );
+    leftOut.forEach((x, i) =>
+      lines.push(
+        `${i + 1}. ${fmtDateTime(x.at)}${x.until ? ` to ${fmtTime(x.until)}` : ""} ${x.kind === "visit" ? "Stay" : "Position"} - ${placeOrPos(x)} - ${posText(x)}`,
+      ),
+    );
+  }
   return lines.join("\n");
 }
 
-/** The Word body: the same report, with the appendix as tables on a new page. */
-export function journeyReportHtml(r: JourneyReport): string {
-  const top = journeyReportText(r).split(`\n${PAGE_BREAK}\n`)[0];
-  const p = (l: string) => (l.trim() === "" ? "<p>&nbsp;</p>" : /^[A-Z0-9 ,:]+$/.test(l) ? `<p><b>${esc(l)}</b></p>` : `<p>${esc(l)}</p>`);
-  let html =
-    top
-      .split("\n")
-      .map((l, i) => (i === 0 ? titleHtml(l) : p(l)))
-      .join("") + `<p style="page-break-before:always"><b>APPENDIX: EVERY RECORDED POSITION</b></p>`;
-  const byDay = new Map<string, JourneyRecord[]>();
-  for (const x of r.records) byDay.set(londonDayKey(x.at), [...(byDay.get(londonDayKey(x.at)) ?? []), x]);
-  const during = positionsDuringStays(r.records);
-  let n = 0;
-  for (const [k, list] of byDay) {
-    html += `<p>&nbsp;</p><p><b>${esc(dayHeading(k))}</b></p><table><tr><th>#</th><th>Time</th><th>What</th><th>Place</th><th>Position</th></tr>`;
-    for (const x of list) {
-      n += 1;
-      html += `<tr><td>${n}</td><td>${esc(x.kind === "visit" ? range(x.at, x.until) : fmtTime(x.at))}</td><td>${recordWhat(x, during)}</td><td>${esc(placeOrPos(x))}</td><td>${esc(posText(x))}</td></tr>`;
-    }
-    html += "</table>";
-  }
-  if (!r.records.length) html += "<p>Nothing recorded on these dates.</p>";
-  return html;
+const leftOutText = (n: number) =>
+  `The reporter left out ${n} ${n === 1 ? "record" : "records"} found in the record. ${n === 1 ? "It is" : "They are"} listed at the end of the appendix, so nothing is hidden.`;
+
+/** Travel positions on the map. */
+const TRACK_DOT = "#0E7490";
+
+/** The stays in the report, numbered in time order (the map's pins). */
+export function journeyStayPins(r: Pick<JourneyReport, "records" | "excluded">): { num: number; record: JourneyRecord }[] {
+  return journeyTimeline(journeyIncluded(r))
+    .filter((e): e is Extract<JourneyEntry, { type: "stay" }> => e.type === "stay")
+    .map((e, i) => ({ num: i + 1, record: e.record }));
 }
 
-/** Every stay and position as a spreadsheet. */
+/** What the journeys map shows: a numbered pin per stay and a dot per position while travelling. */
+export function journeyMapSpec(r: Pick<JourneyReport, "records" | "excluded">) {
+  const inc = journeyIncluded(r);
+  const during = positionsDuringStays(inc);
+  return {
+    areas: [] as [number, number][][],
+    pins: journeyStayPins(r).map((p) => ({ lat: p.record.lat, lng: p.record.lng, num: p.num })),
+    dots: inc.filter((x) => x.kind === "track" && !during.has(x)).map((x) => ({ lat: x.lat, lng: x.lng, color: TRACK_DOT })),
+  };
+}
+
+/** The report as blocks for the PDF and Word files, with the map, key figures and tables. */
+export function journeyReportDoc(all: JourneyReport, map?: string | null): Block[] {
+  const r = shown(all);
+  const leftOut = journeyLeftOut(all);
+  const t = journeyTimeline(r.records);
+  const stays = t.filter((e) => e.type === "stay");
+  const journeys = t.filter((e) => e.type === "journey");
+  const during = positionsDuringStays(r.records);
+  const pins = new Map(journeyStayPins(all).map((p) => [p.record, p.num]));
+  const title = r.title?.trim();
+  const blocks: Block[] = [
+    { t: "title", text: title || "Report of journeys and stays" },
+    ...(title && r.subtitle?.trim() ? [{ t: "subtitle" as const, text: r.subtitle.trim() }] : []),
+    {
+      t: "meta",
+      text: `${title ? "Report of journeys and stays. " : ""}Prepared ${fmtDateTime(r.preparedAt)} (UK time). Source: the published location record at ${r.site}`,
+    },
+    { t: "meta", text: `Period: ${journeyPeriodText(r)}, UK time.` },
+  ];
+  blocks.push({ t: "h", text: map ? "MAP OF STAYS AND JOURNEYS" : "THE STAYS, NUMBERED IN TIME ORDER" });
+  if (map)
+    blocks.push({
+      t: "image",
+      src: map,
+      aspect: MAP_ASPECT,
+      caption: "Numbered pins: each stay, in time order (see the key). Small dots: positions recorded while travelling.",
+    });
+  if (pins.size)
+    blocks.push({
+      t: "key",
+      items: [...pins].map(([x, num]) => ({
+        num,
+        label: `${fmtDate(x.at, { dateStyle: undefined, day: "numeric", month: "short" })} ${range(x.at, x.until)}: ${x.place}`,
+      })),
+    });
+  blocks.push(...linesToBlocks(subjectLines(r.subject)));
+  if (r.reason.trim())
+    blocks.push(
+      { t: "h", text: "WHY THIS REPORT IS BEING MADE" },
+      { t: "p", runs: [r.reason.trim()] },
+      { t: "p", runs: ["In the reporter's own words. The site did not write or check this."], italic: true, small: true },
+    );
+  const positions = r.records.filter((x) => x.kind === "track" && !during.has(x)).length;
+  blocks.push(
+    { t: "h", text: "SUMMARY" },
+    {
+      t: "facts",
+      items: [
+        { label: stays.length === 1 ? "stay" : "stays", value: String(stays.length) },
+        { label: journeys.length === 1 ? "journey" : "journeys", value: String(journeys.length) },
+        { label: "time at stays", value: totalText(stays.reduce((n, e) => n + spanMs(e.from, e.until), 0)) },
+        { label: "positions while travelling", value: String(positions) },
+      ],
+    },
+  );
+  const byDay = new Map<string, JourneyEntry[]>();
+  for (const e of t) byDay.set(londonDayKey(e.from), [...(byDay.get(londonDayKey(e.from)) ?? []), e]);
+  if (byDay.size)
+    blocks.push({
+      t: "table",
+      head: ["Day", "Stays", "Journeys", "Time at stays", "Time travelling", "First record", "Last record"],
+      widths: [24, 9, 10, 15, 15, 13, 13],
+      rows: [...byDay].map(([k, list]) => {
+        const s = list.filter((e) => e.type === "stay");
+        const j = list.filter((e) => e.type === "journey");
+        return {
+          cells: [
+            { text: fmtDate(`${k}T12:00:00Z`, { dateStyle: undefined, weekday: "short", day: "numeric", month: "short", year: "numeric" }), bold: true },
+            { text: String(s.length), bold: true },
+            { text: String(j.length), bold: true },
+            s.length ? totalText(s.reduce((n, e) => n + spanMs(e.from, e.until), 0)) : "-",
+            j.length ? totalText(j.reduce((n, e) => n + spanMs(e.from, e.until), 0)) : "-",
+            fmtTime(list[0].from),
+            fmtTime(list[list.length - 1].until ?? list[list.length - 1].from),
+          ],
+        };
+      }),
+    });
+  if (leftOut.length) blocks.push({ t: "p", runs: [{ text: leftOutText(leftOut.length), bold: true }] });
+
+  blocks.push({ t: "h", text: "DAY BY DAY" });
+  if (!byDay.size) blocks.push({ t: "p", runs: ["Nothing recorded on these dates."] });
+  for (const [k, list] of byDay) {
+    blocks.push(
+      { t: "h2", text: fmtDate(`${k}T12:00:00Z`, { dateStyle: "full" }) },
+      {
+        t: "table",
+        small: true,
+        head: ["Pin", "Time", "Length", "What", "Details"],
+        widths: [5, 20, 12, 10, 53],
+        rows: list.map((e) =>
+          e.type === "stay"
+            ? {
+                tone: "navy" as const,
+                cells: [
+                  { text: String(pins.get(e.record) ?? ""), bold: true },
+                  range(e.from, e.until),
+                  dur(e.from, e.until),
+                  { text: "Stay", bold: true },
+                  [{ text: e.record.place, bold: true }, ...(e.record.place === "Unnamed place" ? [` (${shortPos(e.record)})`] : [])],
+                ] as Cell[],
+              }
+            : {
+                cells: [
+                  "",
+                  range(e.from, e.until),
+                  dur(e.from, e.until),
+                  "Journey",
+                  `${e.start ? `From ${e.start}` : ""}${e.start && e.end ? " to " : e.end ? "To " : ""}${e.end ?? ""}${e.start || e.end ? ": " : ""}${e.points.length} ${
+                    e.points.length === 1 ? "position" : "positions"
+                  }. ${viaText(e.points)}`,
+                ] as Cell[],
+              },
+        ),
+      },
+    );
+  }
+  blocks.push(
+    ...linesToBlocks([...scopeLines(r), ...sourceLines(r.subject, METHOD), ...integrityLines(all, COVER)]),
+    { t: "break" },
+    { t: "h", text: "APPENDIX: EVERY RECORDED POSITION" },
+  );
+  const recordsByDay = new Map<string, JourneyRecord[]>();
+  for (const x of r.records) recordsByDay.set(londonDayKey(x.at), [...(recordsByDay.get(londonDayKey(x.at)) ?? []), x]);
+  let n = 0;
+  const head = ["#", "Time", "What", "Place", "Position"];
+  const widths = [6, 20, 13, 27, 34];
+  for (const [k, list] of recordsByDay) {
+    blocks.push(
+      { t: "h2", text: fmtDate(`${k}T12:00:00Z`, { dateStyle: "full" }) },
+      {
+        t: "table",
+        small: true,
+        head,
+        widths,
+        rows: list.map((x) => {
+          n += 1;
+          const stay = x.kind === "visit";
+          return {
+            tone: stay ? ("navy" as const) : undefined,
+            cells: [String(n), stay ? range(x.at, x.until) : fmtTime(x.at), { text: recordWhat(x, during), bold: stay }, placeOrPos(x), posText(x)] as Cell[],
+          };
+        }),
+      },
+    );
+  }
+  if (!r.records.length) blocks.push({ t: "p", runs: ["Nothing recorded on these dates."] });
+  if (leftOut.length)
+    blocks.push(
+      { t: "h2", text: `Left out by the reporter (${leftOut.length})`, tone: "grey" },
+      { t: "p", small: true, runs: ["These records are in the record for the chosen dates, but the reporter chose to leave them out of the report above."] },
+      {
+        t: "table",
+        small: true,
+        head,
+        widths,
+        rows: leftOut.map((x, i) => ({
+          muted: true,
+          cells: [
+            String(i + 1),
+            `${fmtDateTime(x.at)}${x.until ? ` to ${fmtTime(x.until)}` : ""}`,
+            x.kind === "visit" ? "Stay" : "Position",
+            placeOrPos(x),
+            posText(x),
+          ],
+        })),
+      },
+    );
+  return blocks;
+}
+
+/** The Word body: the same report as the PDF, with tables and the map. */
+export function journeyReportHtml(r: JourneyReport, map?: string | null): string {
+  return docToHtml(journeyReportDoc(r, map));
+}
+
+/** Every stay and position as a spreadsheet; left-out records are marked. */
 export function journeyReportCsv(r: JourneyReport): string {
   const q = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
-  const during = positionsDuringStays(r.records);
-  const rows = [["What", "From (UTC)", "To (UTC)", "Place", "Latitude", "Longitude", "Grid square (m, 0 = exact)"].map(q).join(",")];
-  for (const x of r.records) rows.push([recordWhat(x, during), x.at, x.until ?? "", x.place, x.lat.toFixed(5), x.lng.toFixed(5), x.cell_m].map(q).join(","));
+  const during = positionsDuringStays(journeyIncluded(r));
+  const left = new Set(journeyLeftOut(r));
+  const rows = [
+    ["What", "From (UTC)", "To (UTC)", "Place", "Latitude", "Longitude", "Grid square (m, 0 = exact)", "Left out by the reporter"].map(q).join(","),
+  ];
+  for (const x of r.records)
+    rows.push(
+      [
+        x.kind === "visit" ? "Stay" : during.has(x) ? "During stay" : "Travelling",
+        x.at,
+        x.until ?? "",
+        x.place,
+        x.lat.toFixed(5),
+        x.lng.toFixed(5),
+        x.cell_m,
+        left.has(x) ? "Yes" : "",
+      ]
+        .map(q)
+        .join(","),
+    );
   return rows.join("\r\n");
 }

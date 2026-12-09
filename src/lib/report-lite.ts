@@ -7,7 +7,9 @@
 // positions (public venues exact, other places a grid square).
 
 import { z } from "zod";
-import { haversineMeters } from "@/lib/geo";
+import { circleRing, haversineMeters } from "@/lib/geo";
+import { CLOSENESS_LABEL, closeness, docToHtml, linesToBlocks, metresText, TONES, type Block, type Cell, type Tone } from "@/lib/report-doc";
+import { MAP_ASPECT } from "@/lib/report-map-aspect";
 import { pointInArea, type AreaGeometry } from "@/lib/geofence/area-geometry";
 import { durationText } from "@/lib/area-visits";
 import { fmtDate, fmtDateTime, fmtTime, londonDayKey } from "@/lib/format";
@@ -21,6 +23,7 @@ export const LITE_SUBTITLE_MAX = 200;
 
 /** Area choices around a point. */
 export const LITE_RADII = [
+  { m: 50, label: "50 m" },
   { m: 100, label: "100 m" },
   { m: 250, label: "250 m" },
   { m: 500, label: "500 m" },
@@ -51,6 +54,8 @@ export const litePlaceSchema = z
     to: day,
     /** Why this place is in the report, in the reporter's own words. Kept in the browser: never sent to the server. */
     note: z.string().max(LITE_REASON_MAX).optional(),
+    /** Stays the reporter left out (each stay's start time). Kept in the browser; listed separately in the report. */
+    excluded: z.array(z.string().max(40)).max(LITE_MAX_STAYS_PER_PLACE).optional(),
   })
   .refine((p) => p.from <= p.to, { message: "The From date must be on or before the To date" })
   .refine((p) => p.radius_m !== null || !!p.boundary, { message: "Choose an area" });
@@ -186,9 +191,29 @@ export function liteFingerprintInput(r: Pick<LiteReport, "places" | "stays">): s
       from: p.from,
       to: p.to,
       stays: (r.stays[i] ?? []).map((s) => [s.from, s.until, s.place, s.lat, s.lng, s.cell_m]),
+      ...(p.excluded?.length ? { left_out: [...p.excluded].sort() } : {}),
     })),
   );
 }
+
+// ── Closeness and leaving stays out ─────────────────────────────────────────
+
+/** Is this stay one the reporter left out? */
+export const isLeftOut = (p: Pick<LitePlace, "excluded">, s: Pick<LiteStay, "from">) => !!p.excluded?.includes(s.from);
+/** The stays that are in the report, for place i. */
+export const includedStays = (r: Pick<LiteReport, "places" | "stays">, i: number) => (r.stays[i] ?? []).filter((s) => !isLeftOut(r.places[i], s));
+/** The stays the reporter left out, for place i. */
+export const leftOutStays = (r: Pick<LiteReport, "places" | "stays">, i: number) => (r.stays[i] ?? []).filter((s) => isLeftOut(r.places[i], s));
+/** Metres from the place's pin to the stay's published position (a grid square's centre, or the exact spot). */
+export const stayDistance = (p: Pick<LitePlace, "lat" | "lng">, s: Pick<LiteStay, "lat" | "lng">) =>
+  haversineMeters({ lat: p.lat, lng: p.lng }, { lat: s.lat, lng: s.lng });
+/** How many stays are red, amber and blue. */
+export function closenessCounts(p: Pick<LitePlace, "lat" | "lng">, list: LiteStay[]) {
+  const c = { red: 0, amber: 0, blue: 0 };
+  for (const s of list) c[closeness(stayDistance(p, s))] += 1;
+  return c;
+}
+const closenessWords = (m: number) => `${metresText(m)} from the pin, ${CLOSENESS_LABEL[closeness(m)].toLowerCase()}`;
 
 /** The reporter's own words about one place, if any. */
 export const placeNote = (p: Pick<LitePlace, "note">) => p.note?.trim() || "";
@@ -200,11 +225,12 @@ export const hasReason = (reason: string, places: Pick<LitePlace, "note">[]) =>
 /** One line per place for the summary. */
 export function summaryLines(r: LiteReport): string[] {
   return r.places.map((p, i) => {
-    const list = r.stays[i] ?? [];
+    const list = includedStays(r, i);
     const total = list.reduce((ms, s) => ms + stayMs(s), 0);
     const head = `${i + 1}. ${p.name}: ${areaText(p)}, ${periodText(p)}.`;
     if (!list.length) return `${head} No stays recorded.`;
-    return `${head} ${list.length} ${list.length === 1 ? "stay" : "stays"}, ${totalText(total)} in all. First: ${fmtDateTime(list[0].from)}. Last: ${fmtDateTime(list[list.length - 1].from)}.`;
+    const c = closenessCounts(p, list);
+    return `${head} ${list.length} ${list.length === 1 ? "stay" : "stays"}, ${totalText(total)} in all. Under 50 m from the pin: ${c.red}; 50 to 100 m: ${c.amber}; over 100 m: ${c.blue}. First: ${fmtDateTime(list[0].from)}. Last: ${fmtDateTime(list[list.length - 1].from)}.`;
   });
 }
 
@@ -288,9 +314,10 @@ export function titleLines(r: { title?: string; subtitle?: string }, kind: strin
   return [title.toUpperCase(), ...(subtitle ? [subtitle] : []), kind];
 }
 
-/** The finished report as text (also used for the PDF and Word files). */
+/** The finished report as text (the .txt file). */
 export function reportLiteText(r: LiteReport): string {
-  const count = r.stays.reduce((n, l) => n + l.length, 0);
+  const count = r.places.reduce((n, _, i) => n + includedStays(r, i).length, 0);
+  const left = r.places.reduce((n, _, i) => n + leftOutStays(r, i).length, 0);
   const lines = [
     ...titleLines(r, "Report of recorded stays"),
     `Prepared: ${fmtDateTime(r.preparedAt)} (UK time)`,
@@ -306,6 +333,8 @@ export function reportLiteText(r: LiteReport): string {
     "",
     ...(r.places.some((p) => placeNote(p)) ? ["(Words about each place are the reporter's own. The site did not write or check them.)", ""] : []),
     `In all: ${count} ${count === 1 ? "stay" : "stays"} across ${r.places.length} ${r.places.length === 1 ? "place" : "places"}. Every stay is listed in the appendix.`,
+    ...(left ? [leftOutText(left)] : []),
+    "Closeness is measured from each place's pin to the stay's published position: under 50 m, 50 to 100 m, or over 100 m. A grid-square position is the centre of the square, so its distance is approximate.",
     "",
     ...scopeLines(r),
     ...sourceLines(r.subject),
@@ -313,55 +342,256 @@ export function reportLiteText(r: LiteReport): string {
     PAGE_BREAK,
     "APPENDIX: EVERY STAY",
   ];
+  const stayLine = (p: LitePlace, s: LiteStay, n: number) =>
+    `${n}. ${when(s)} (${durationText(s.from, s.until, Date.now()) || "-"}) - ${s.place} - ${positionText(s)} - ${closenessWords(stayDistance(p, s))}`;
   r.places.forEach((p, i) => {
     lines.push("", `${i + 1}. ${p.name.toUpperCase()} (${areaText(p)}, ${periodText(p)})`);
-    const list = r.stays[i] ?? [];
+    const list = includedStays(r, i);
     if (!list.length) lines.push("No stays recorded.");
-    list.forEach((s, j) => lines.push(`${j + 1}. ${when(s)} (${durationText(s.from, s.until, Date.now()) || "-"}) - ${s.place} - ${positionText(s)}`));
+    list.forEach((s, j) => lines.push(stayLine(p, s, j + 1)));
   });
+  if (left) {
+    lines.push(
+      "",
+      "LEFT OUT BY THE REPORTER",
+      "These stays are in the record and inside the chosen areas and dates, but the reporter chose to leave them out of the report above.",
+    );
+    r.places.forEach((p, i) =>
+      leftOutStays(r, i).forEach((s, j) => lines.push(`${i + 1}.${j + 1} ${p.name}: ${stayLine(p, s, j + 1).replace(/^\d+\. /, "")}`)),
+    );
+  }
   return lines.join("\n");
 }
+
+const leftOutText = (n: number) =>
+  `The reporter left out ${n} ${n === 1 ? "stay" : "stays"} found in the record. ${n === 1 ? "It is" : "They are"} listed at the end of the appendix, so nothing is hidden.`;
 
 export const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 /** The report's first line, large and bold in the Word file. */
 export const titleHtml = (l: string) => `<p style="font-size:16pt"><b>${esc(l)}</b></p>`;
 
-/** The Word body: the same report, with the appendix as tables on a new page. */
-export function reportLiteHtml(r: LiteReport): string {
-  const text = reportLiteText(r);
-  const top = text.split(`\n${PAGE_BREAK}\n`)[0];
-  const p = (l: string) => (l.trim() === "" ? "<p>&nbsp;</p>" : /^[A-Z ,:]+$/.test(l) ? `<p><b>${esc(l)}</b></p>` : `<p>${esc(l)}</p>`);
-  let html =
-    top
-      .split("\n")
-      .map((l, i) => (i === 0 ? titleHtml(l) : p(l)))
-      .join("") + `<p style="page-break-before:always"><b>APPENDIX: EVERY STAY</b></p>`;
-  r.places.forEach((pl, i) => {
-    html += `<p>&nbsp;</p><p><b>${i + 1}. ${esc(pl.name)}</b> (${esc(areaText(pl))}, ${esc(periodText(pl))})</p>`;
-    if (placeNote(pl)) html += `<p><i>Reporter's words: ${esc(placeNote(pl))}</i></p>`;
-    const list = r.stays[i] ?? [];
-    if (!list.length) {
-      html += "<p>No stays recorded.</p>";
-      return;
-    }
-    html += "<table><tr><th>#</th><th>From</th><th>To</th><th>Length</th><th>Place</th><th>Position</th></tr>";
-    list.forEach((s, j) => {
-      html += `<tr><td>${j + 1}</td><td>${esc(fmtDateTime(s.from))}</td><td>${esc(s.until ? fmtDateTime(s.until) : "-")}</td><td>${esc(durationText(s.from, s.until, Date.now()) || "-")}</td><td>${esc(s.place)}</td><td>${esc(positionText(s))}</td></tr>`;
-    });
-    html += "</table>";
-  });
-  return html;
+/** A place's area as a ring of [lng, lat] (its circle, or the outer edge of its outline). */
+export function placeRings(p: LitePlace): [number, number][][] {
+  if (p.radius_m === null && p.boundary) {
+    const b = p.boundary as { type: string; coordinates: unknown };
+    if (b.type === "Polygon") return [(b.coordinates as [number, number][][])[0]];
+    return (b.coordinates as [number, number][][][]).map((poly) => poly[0]);
+  }
+  return [circleRing({ lat: p.lat, lng: p.lng }, p.radius_m ?? LITE_DEFAULT_RADIUS_M)];
 }
 
-/** Every stay as a spreadsheet. */
+/** What the report's map shows: each area, a numbered pin per place, and a dot per stay in its closeness colour. */
+export function reportLiteMapSpec(r: Pick<LiteReport, "places" | "stays">) {
+  return {
+    areas: r.places.flatMap(placeRings),
+    pins: r.places.map((p, i) => ({ lat: p.lat, lng: p.lng, num: i + 1 })),
+    dots: r.places.flatMap((p, i) => includedStays(r, i).map((s) => ({ lat: s.lat, lng: s.lng, color: TONES[closeness(stayDistance(p, s))].dot }))),
+  };
+}
+
+const CLOSENESS_KEY: { tone: Tone; label: string }[] = [
+  { tone: "red", label: "Red: under 50 m from the pin" },
+  { tone: "amber", label: "Amber: 50 to 100 m" },
+  { tone: "blue", label: "Blue: over 100 m" },
+];
+
+/**
+ * The report as blocks for the PDF and Word files: title, map and key,
+ * subject, the reporter's words, the summary as key figures and a table, how
+ * the record is made, then the appendix as coloured tables on a new page.
+ * `map` is the map image (made in the browser), if it could be drawn.
+ */
+export function reportLiteDoc(r: LiteReport, map?: string | null): Block[] {
+  const title = r.title?.trim();
+  const counts = r.places.map((p, i) => closenessCounts(p, includedStays(r, i)));
+  const count = r.places.reduce((n, _, i) => n + includedStays(r, i).length, 0);
+  const left = r.places.reduce((n, _, i) => n + leftOutStays(r, i).length, 0);
+  const totalMs = r.places.reduce((n, _, i) => n + includedStays(r, i).reduce((m, s) => m + stayMs(s), 0), 0);
+  const blocks: Block[] = [
+    { t: "title", text: title || "Report of recorded stays" },
+    ...(title && r.subtitle?.trim() ? [{ t: "subtitle" as const, text: r.subtitle.trim() }] : []),
+    {
+      t: "meta",
+      text: `${title ? "Report of recorded stays. " : ""}Prepared ${fmtDateTime(r.preparedAt)} (UK time). Source: the published location record at ${r.site}`,
+    },
+    { t: "h", text: map ? "MAP OF THE PLACES AND STAYS" : "THE PLACES" },
+  ];
+  if (map)
+    blocks.push({
+      t: "image",
+      src: map,
+      aspect: MAP_ASPECT,
+      caption: "Numbered pins: the places chosen. Dashed line: the area searched. Dots: each stay in the report, coloured by closeness to its place's pin.",
+    });
+  blocks.push(
+    { t: "key", items: r.places.map((p, i) => ({ num: i + 1, label: `${p.name}: ${areaText(p)}, ${periodText(p)}` })) },
+    { t: "key", items: CLOSENESS_KEY },
+    ...linesToBlocks(subjectLines(r.subject)),
+  );
+  if (r.reason.trim())
+    blocks.push(
+      { t: "h", text: "WHY THIS REPORT IS BEING MADE" },
+      { t: "p", runs: [r.reason.trim()] },
+      { t: "p", runs: ["In the reporter's own words. The site did not write or check this."], italic: true, small: true },
+    );
+
+  const red = counts.reduce((n, c) => n + c.red, 0);
+  const amber = counts.reduce((n, c) => n + c.amber, 0);
+  blocks.push(
+    { t: "h", text: "SUMMARY" },
+    {
+      t: "facts",
+      items: [
+        { label: count === 1 ? "stay in the report" : "stays in the report", value: String(count) },
+        { label: "time in all", value: count ? totalText(totalMs) : "none" },
+        { label: "under 50 m from a pin", value: String(red), tone: "red" },
+        { label: "50 to 100 m from a pin", value: String(amber), tone: "amber" },
+      ],
+    },
+    {
+      t: "table",
+      head: ["#", "Place and area", "Dates", "Stays", "Time in all", "First and last", "Under 50 m", "50-100 m", "Over 100 m"],
+      widths: [4, 24, 15, 7, 11, 17, 8, 8, 8],
+      rows: r.places.map((p, i) => {
+        const list = includedStays(r, i);
+        const c = counts[i];
+        const n = (v: number, tone: Tone) => (v ? { text: String(v), bold: true, tone } : "0");
+        return {
+          cells: [
+            { text: String(i + 1), bold: true },
+            [{ text: p.name, bold: true }, `\n${areaText(p)}`],
+            `${dayText(p.from)} to ${dayText(p.to)}`,
+            { text: String(list.length), bold: true },
+            list.length ? totalText(list.reduce((m, s) => m + stayMs(s), 0)) : "-",
+            list.length ? `${fmtDateTime(list[0].from)}\n${fmtDateTime(list[list.length - 1].from)}` : "No stays recorded",
+            n(c.red, "red"),
+            n(c.amber, "amber"),
+            n(c.blue, "blue"),
+          ],
+        };
+      }),
+    },
+  );
+  r.places.forEach((p, i) => {
+    const note = placeNote(p);
+    if (note)
+      blocks.push({
+        t: "p",
+        runs: [
+          { text: `${i + 1}. ${p.name}, in the reporter's words: `, bold: true },
+          { text: note, italic: true },
+        ],
+      });
+  });
+  if (r.places.some((p) => placeNote(p)))
+    blocks.push({ t: "p", runs: ["Words about each place are the reporter's own. The site did not write or check them."], italic: true, small: true });
+  if (left) blocks.push({ t: "p", runs: [{ text: leftOutText(left), bold: true }] });
+  blocks.push(
+    {
+      t: "p",
+      small: true,
+      runs: [
+        "Closeness is measured from each place's pin to the stay's published position. A grid-square position is the centre of the square, so its distance is approximate. Every stay is listed in the appendix.",
+      ],
+    },
+    ...linesToBlocks([...scopeLines(r), ...sourceLines(r.subject), ...integrityLines(r)]),
+    { t: "break" },
+    { t: "h", text: "APPENDIX: EVERY STAY" },
+    { t: "key", items: CLOSENESS_KEY },
+  );
+
+  const head = ["#", "From", "To", "Length", "From the pin", "Place", "Position"];
+  const widths = [4, 15, 15, 11, 10, 19, 26];
+  const row = (p: LitePlace, s: LiteStay, n: string, muted = false) => {
+    const d = stayDistance(p, s);
+    const tone = closeness(d);
+    return {
+      tone: muted ? undefined : tone,
+      muted,
+      cells: [
+        n,
+        fmtDateTime(s.from),
+        s.until ? fmtDateTime(s.until) : "-",
+        durationText(s.from, s.until, Date.now()) || "-",
+        { text: metresText(d), bold: true, tone: muted ? undefined : tone },
+        s.place,
+        positionText(s),
+      ] as Cell[],
+    };
+  };
+  r.places.forEach((p, i) => {
+    const list = includedStays(r, i);
+    blocks.push({ t: "h2", text: `${i + 1}. ${p.name}: ${areaText(p)}, ${periodText(p)} (${list.length} ${list.length === 1 ? "stay" : "stays"})` });
+    if (!list.length) blocks.push({ t: "p", runs: ["No stays recorded."] });
+    else blocks.push({ t: "table", small: true, head, widths, rows: list.map((s, j) => row(p, s, String(j + 1))) });
+  });
+  if (left) {
+    blocks.push(
+      { t: "h2", text: `Left out by the reporter (${left})`, tone: "grey" },
+      {
+        t: "p",
+        small: true,
+        runs: ["These stays are in the record and inside the chosen areas and dates, but the reporter chose to leave them out of the report above."],
+      },
+      {
+        t: "table",
+        small: true,
+        head: ["Place", ...head.slice(1)],
+        widths,
+        rows: r.places.flatMap((p, i) => leftOutStays(r, i).map((s) => row(p, s, String(i + 1), true))),
+      },
+    );
+  }
+  return blocks;
+}
+
+/** The Word body: the same report as the PDF, with tables, colours and the map. */
+export function reportLiteHtml(r: LiteReport, map?: string | null): string {
+  return docToHtml(reportLiteDoc(r, map));
+}
+
+/** Every stay as a spreadsheet, with its distance from the pin; left-out stays are marked. */
 export function reportLiteCsv(r: LiteReport): string {
   const q = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
-  const rows = [["Report place", "From (UTC)", "To (UTC)", "Minutes", "Place", "Latitude", "Longitude", "Grid square (m, 0 = exact)"].map(q).join(",")];
+  const rows = [
+    [
+      "Report place",
+      "From (UTC)",
+      "To (UTC)",
+      "Minutes",
+      "Place",
+      "Latitude",
+      "Longitude",
+      "Grid square (m, 0 = exact)",
+      "Metres from the pin",
+      "Closeness",
+      "Left out by the reporter",
+    ]
+      .map(q)
+      .join(","),
+  ];
   r.places.forEach((p, i) =>
-    (r.stays[i] ?? []).forEach((s) =>
-      rows.push([p.name, s.from, s.until ?? "", Math.round(stayMs(s) / 60_000), s.place, s.lat.toFixed(5), s.lng.toFixed(5), s.cell_m].map(q).join(",")),
-    ),
+    (r.stays[i] ?? []).forEach((s) => {
+      const d = stayDistance(p, s);
+      rows.push(
+        [
+          p.name,
+          s.from,
+          s.until ?? "",
+          Math.round(stayMs(s) / 60_000),
+          s.place,
+          s.lat.toFixed(5),
+          s.lng.toFixed(5),
+          s.cell_m,
+          Math.round(d),
+          CLOSENESS_LABEL[closeness(d)],
+          isLeftOut(p, s) ? "Yes" : "",
+        ]
+          .map(q)
+          .join(","),
+      );
+    }),
   );
   return rows.join("\r\n");
 }
